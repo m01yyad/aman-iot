@@ -1,0 +1,230 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* ------------------------------------------------------------------
+   AMAN design tokens
+   Brand: deep emerald #064E3B, dark teal #0F3D3E, emerald #10B981,
+   warm gold #C6A75E, off-white #F8FAFC, dark #0B1720, alert #EF4444.
+------------------------------------------------------------------- */
+:root {
+  --bg: #f3f5f4;
+  --surface: #ffffff;
+  --surface-2: #f7f9f8;
+  --surface-3: #eef2f0;
+  --line: #e1e7e4;
+  --line-strong: #cdd6d2;
+  --ink: #0b1720;
+  --muted: #55656d;
+  --faint: #8a989f;
+  --brand: #0e9f6e;
+  --brand-strong: #064e3b;
+  --brand-soft: #e3f4ec;
+  --teal: #0f3d3e;
+  --gold: #a9873d;
+  --gold-soft: #f6efdd;
+  --danger: #dc2626;
+  --danger-soft: #fdecec;
+  --warn: #c27c0e;
+  --warn-soft: #fbf1df;
+  --info: #2563eb;
+  --info-soft: #e8effd;
+  /* map */
+  --map-bg: #eef1ee;
+  --map-floor: #f9faf8;
+  --map-court: #f1ede2;
+  --map-line: #c9cfc9;
+  --map-detail: #b9bfb8;
+  --map-pattern: #c6a75e;
+  --map-text: #5d6a66;
+  --shadow: 0 1px 2px rgba(11, 23, 32, 0.06), 0 1px 1px rgba(11, 23, 32, 0.03);
+  color-scheme: light;
+}
+
+.dark {
+  --bg: #0b1720;
+  --surface: #0f1e28;
+  --surface-2: #122430;
+  --surface-3: #162b38;
+  --line: #1c3240;
+  --line-strong: #27404f;
+  --ink: #e4ecef;
+  --muted: #8ea2ac;
+  --faint: #5f7480;
+  --brand: #10b981;
+  --brand-strong: #34d399;
+  --brand-soft: rgba(16, 185, 129, 0.12);
+  --teal: #0f3d3e;
+  --gold: #c6a75e;
+  --gold-soft: rgba(198, 167, 94, 0.12);
+  --danger: #ef4444;
+  --danger-soft: rgba(239, 68, 68, 0.13);
+  --warn: #f59e0b;
+  --warn-soft: rgba(245, 158, 11, 0.12);
+  --info: #60a5fa;
+  --info-soft: rgba(96, 165, 250, 0.12);
+  --map-bg: #0a141b;
+  --map-floor: #0e1c25;
+  --map-court: #10222b;
+  --map-line: #22394a;
+  --map-detail: #1b3040;
+  --map-pattern: #c6a75e;
+  --map-text: #6f8792;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-brand: var(--brand);
+  --color-brand-strong: var(--brand-strong);
+  --color-brand-soft: var(--brand-soft);
+  --color-teal: var(--teal);
+  --color-gold: var(--gold);
+  --color-gold-soft: var(--gold-soft);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-info: var(--info);
+  --color-info-soft: var(--info-soft);
+  --font-sans: "IBM Plex Sans", "IBM Plex Sans Arabic", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+  --font-arabic: "IBM Plex Sans Arabic", "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+  --shadow-card: var(--shadow);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  font-feature-settings: "tnum" 1;
+}
+
+html[lang="ar"] body {
+  font-family: var(--font-arabic);
+  font-size: 14px;
+}
+
+::selection {
+  background: rgba(16, 185, 129, 0.25);
+}
+
+/* Slim scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+/* Measurements such as "-65 dBm" keep their reading order inside Arabic (RTL) text. */
+[dir="rtl"] .tabular,
+[dir="rtl"] .font-mono {
+  unicode-bidi: plaintext;
+}
+
+/* Focus ring */
+:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+/* ------------------------------ map animations ------------------------------ */
+@keyframes aman-wave {
+  0% {
+    transform: scale(0.25);
+    opacity: 0.55;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 0;
+  }
+}
+
+.signal-wave {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: aman-wave 2.6s cubic-bezier(0.2, 0.6, 0.35, 1) infinite;
+}
+
+@keyframes aman-pulse {
+  0% {
+    transform: scale(0.6);
+    opacity: 0.7;
+  }
+  80%,
+  100% {
+    transform: scale(1.9);
+    opacity: 0;
+  }
+}
+
+.child-pulse {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: aman-pulse 1.8s ease-out infinite;
+}
+
+@keyframes aman-dash {
+  to {
+    stroke-dashoffset: -24;
+  }
+}
+
+.signal-flow {
+  animation: aman-dash 1.2s linear infinite;
+}
+
+@keyframes aman-blink {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.blink {
+  animation: aman-blink 1.4s ease-in-out infinite;
+}
+
+@keyframes aman-slide-in {
+  from {
+    transform: translateY(-8px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+.slide-in {
+  animation: aman-slide-in 0.22s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .signal-wave,
+  .child-pulse,
+  .signal-flow,
+  .blink {
+    animation: none;
+  }
+}
