@@ -31,6 +31,11 @@ DEFAULT_CHILD_NAME = "AMAN_CHILD_001"
 DEFAULT_CHILD_MAC = "d4:e9:f4:b4:d8:96"
 DEFAULT_SERVICE_UUID = "12345678-1234-1234-1234-123456789abc"
 
+# Version 2: stability defaults (median 5, EMA 0.2, MAD outlier rejection).
+SETTINGS_VERSION = 2
+# Keys whose stored value is replaced by the new default when upgrading from an older version.
+SETTINGS_UPGRADE_RESET = {2: ("ema_alpha", "median_window", "outlier_db")}
+
 
 def _project_path(value: str) -> Path:
     """Relative paths in .env are relative to the project folder, not the current directory."""
@@ -80,12 +85,28 @@ class PortSelectionModel(BaseModel):
 class RuntimeSettings(BaseModel):
     """Operator-tunable settings (persisted)."""
 
+    # Bumped when defaults change in a way that must override stored values (see SettingsStore).
+    settings_version: int = SETTINGS_VERSION
+
     operating_mode: Literal["hardware", "simulation"] = "hardware"
 
-    # Signal processing
-    ema_alpha: float = Field(0.35, gt=0.0, le=1.0)
-    median_window: int = Field(1, ge=1, le=7)
-    outlier_db: float = Field(15.0, ge=0.0, le=60.0)
+    # Signal processing (per station): MAD spike rejection -> rolling median -> EMA
+    ema_alpha: float = Field(0.2, gt=0.0, le=1.0)
+    median_window: int = Field(5, ge=1, le=15)
+    outlier_db: float = Field(8.0, ge=0.0, le=60.0)  # minimum deviation before a sample can be a spike
+    outlier_mad_k: float = Field(3.0, ge=0.0, le=10.0)  # 0 = outlier rejection off
+
+    # Nearest-station hysteresis
+    switch_margin_db: float = Field(8.0, ge=0.0, le=40.0)
+    switch_confirm_cycles: int = Field(3, ge=1, le=20)
+
+    # Marker smoothing and stationary detection
+    position_alpha: float = Field(0.35, gt=0.0, le=1.0)
+    position_deadband_m: float = Field(0.25, ge=0.0, le=5.0)
+    max_speed_mps: float = Field(2.0, ge=0.0, le=20.0)  # 0 = no speed limit
+    stationary_spread_m: float = Field(0.5, ge=0.0, le=5.0)
+    stationary_rssi_db: float = Field(3.0, ge=0.0, le=20.0)
+    stationary_window_s: float = Field(3.0, ge=1.0, le=30.0)
 
     # Freshness / signal loss
     fresh_timeout_s: float = Field(5.0, ge=1.0, le=120.0)

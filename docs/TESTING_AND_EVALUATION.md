@@ -4,15 +4,16 @@
 
 Run `dev.bat test`, or `cd backend && python -m pytest` followed by `cd frontend && npm run typecheck`.
 
-**106 backend tests.** All of them run **without hardware.** Serial ports are replaced by an in-memory `FakeSerial`, and one test replays a **real capture** from the Station A board (`tests/fixtures/station_a_boot_capture.log`).
+**118 backend tests.** All of them run **without hardware.** Serial ports are replaced by an in-memory `FakeSerial`, and one test replays a **real capture** from the Station A board (`tests/fixtures/station_a_boot_capture.log`).
 
 | File | Tests | Covers |
 | --- | --- | --- |
 | `test_serial_parser.py` | 32 | Station A and B blocks, "not detected", byte-by-byte feeding, incomplete lines, port opened mid-message, back-to-back blocks, missing closing separator, missing RSSI, RSSI range validation, invalid MAC, boot banner, reboot inside a block, garbled bytes, over-long lines, transmitter banner, v2 heartbeat and warning lines, the real hardware capture |
 | `test_serial_manager.py` | 14 | Two ports read concurrently, identification from boot banner, duplicate station assignment prevented, selection validation, expected vs. identified station, port in use (readable error + retry), unplugging, silent port is not operational, ports released on stop, reset pulse, error classification, de-duplication within a scan |
-| `test_localization.py` | 15 | EMA formula, noise smoothing, outlier hold/confirm, median, path-loss distance, relative position direction, division-by-zero guard, projection, zone thresholds, repeated evidence, hysteresis, quality levels |
+| `test_localization.py` | 15 | EMA formula, noise smoothing, MAD spike rejection and sustained-change acceptance, median, path-loss distance, relative position direction, division-by-zero guard, projection, zone thresholds, repeated evidence, hysteresis, quality levels |
 | `test_tracking_engine.py` | 12 | Estimate toward the stronger station, central estimate for similar signals, single station gives coverage only, missing reading ≠ zero, stale → lost with last known position kept, searching, disconnected station excluded, all receivers offline gives system fault (not "missing child"), no receivers, trail contains only real estimates, event transitions |
 | `test_localization_2d.py` | 14 | Trilateration from exact distances, inconsistent circles stay bounded with a larger σ, collinear or too few receivers give no 2-D fix, 3-receiver 2-D estimate off the A–B line, *near Station C* zone, fallback to the line when C is stale, only C fresh gives C coverage, an offline C is not counted, 2-D can be disabled, laptop scanner child matching, one median detection per scan window, scanner thread and link state, Bluetooth-off error |
+| `test_stability.py` | 12 | **Synthetic RSSI (seeded noise and fades, not real measurements):** switching needs an 8 dB margin for 3 consecutive cycles, a cycle needs every fresh station, an immediate switch when the current station loses its signal, the speed limit (no teleporting), the deadband, a stationary transmitter between A and B causes no station flapping and a calm marker, a stationary transmitter near A keeps A, walking A → B is followed without exceeding the speed limit, tracking resumes after a long stationary period, lost-station switch reason, diagnostics fields, one-time upgrade of old stored filter settings |
 | `test_faces.py` | 4 | Face registration needs consent and a 128-number descriptor, list/replace/delete, sighting logs a `camera_sighting` activity event, deleting a child deletes its face data |
 | `test_api_integration.py` | 15 | Seed data, hardware mode by default, **serial → parser → engine → API end-to-end**, missing port error, duplicate port selection rejected, WebSocket initial state and live updates, **simulation and hardware data never mix**, simulation controls, missing-report alert only once + manual-only recovery, calibration workflow, settings validation, map and station persistence, children CRUD constraints, clearing history requires confirmation, evaluation with simulated ground truth |
 
@@ -33,6 +34,8 @@ Simulated tests and hardware tests are kept apart. Everything above is a softwar
 | Localization accuracy, zone accuracy, latency | ⏳ **Not measured** | Follow the procedure below |
 | Unplugging and replugging a board | ⏳ Not verified on hardware | Covered by software tests using the real Windows error text |
 | v2 firmware | ⏳ Compiled only | Not uploaded |
+| v3 firmware (fast sampling) | ⏳ Compiled only | Station A, B and C sketches compile (82% flash, default partition). Not uploaded or tested on the boards |
+| Stability filters (median, MAD, hysteresis, smoothing) | ⏳ Software only | Tested with synthetic RSSI and in simulation, not yet on real hardware |
 
 ## 3. Hardware evaluation procedure
 

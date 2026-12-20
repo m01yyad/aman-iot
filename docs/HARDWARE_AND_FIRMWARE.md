@@ -103,3 +103,18 @@ The original firmware works with AMAN **unchanged**, and you do not need to re-u
 3. At most one detection block per scan.
 
 Both sketches were compiled for *ESP32 Dev Module* with Arduino-ESP32 core 3.3.12 (82% flash). They have **not** been uploaded to the boards or tested on hardware. The original sketches stay in `firmware/` and in git history. To use v2, upload `Aman_Station_A_v2` to the Station A board and `Aman_Station_B_v2` to the Station B board. The transmitter does not change.
+
+### v3 firmware: fast sampling (`firmware/v3/`), recommended for stable tracking
+
+**Problem.** The original sketch scans for 2 s, then waits 500 ms. The BLE library reports each device only **once per scan**, so each station sends at most one RSSI reading every ~2.5 s. Medians and confirmation rules then become very slow.
+
+**What v3 changes** (`Aman_Station_A_v3`, `Aman_Station_B_v3`, `Aman_Station_C_v3`; identical except the station name):
+
+- It scans **continuously** (interval 100 ms, window 95 ms) with **duplicate reports enabled**, so every advertisement from the beacon is received. The beacon advertises every 100–200 ms.
+- It collects the RSSI of every packet in a **400 ms window** and prints **one aggregated reading per window: the median**. That is about 2.5 readings per second per station, versus 0.4 before.
+- **Same output format** as the original (`Scanning for child...` + the `CHILD DETECTED` block, or `Child NOT detected in this scan`). The backend parser is unchanged, and its one-detection-per-scan de-duplication still applies, which is why exactly one block is printed per window.
+- It sends a heartbeat every 5 s: `AMAN_HB station=Station_A fw=3 uptime=… windows=… samples=… rate=…`, where `rate` is beacon packets per second.
+
+**Station C.** Use `Aman_Station_C_v3` on the extra ESP32. It must be **connected to the laptop by USB** like A and B, because results only travel over the serial cable. Turn off the laptop Bluetooth scanner in Settings when an ESP32 Station C is used, because both report as `Station_C`.
+
+All three compile for *ESP32 Dev Module* with Arduino-ESP32 core 3.3.12 and the **default** partition scheme (82% flash). They have **not** been uploaded or tested on the boards yet. The child beacon firmware does not change.

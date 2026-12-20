@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Bell, Bluetooth, Cpu, Database, Palette, RotateCcw, Save, Sigma, Timer } from "lucide-react";
+import { Bell, Bluetooth, Cpu, Database, Move, Palette, RotateCcw, Save, Sigma, Timer } from "lucide-react";
 import { useI18n } from "../i18n";
 import { useLive } from "../hooks/useLive";
 import { usePrefs } from "../hooks/usePrefs";
@@ -14,6 +14,15 @@ type Num = keyof Pick<
   | "ema_alpha"
   | "median_window"
   | "outlier_db"
+  | "outlier_mad_k"
+  | "switch_margin_db"
+  | "switch_confirm_cycles"
+  | "position_alpha"
+  | "position_deadband_m"
+  | "max_speed_mps"
+  | "stationary_spread_m"
+  | "stationary_rssi_db"
+  | "stationary_window_s"
   | "fresh_timeout_s"
   | "lost_timeout_s"
   | "station_silence_timeout_s"
@@ -51,9 +60,10 @@ export default function SettingsPage() {
 
   const save = async () => {
     try {
-      const { operating_mode, selected_ports, ...rest } = draft;
+      const { operating_mode, selected_ports, settings_version, ...rest } = draft;
       void operating_mode;
       void selected_ports;
+      void settings_version;
       await api.put("/api/settings", { ...rest, target_mac: rest.target_mac || null });
       toast.success("Settings saved");
       reload();
@@ -105,13 +115,16 @@ export default function SettingsPage() {
           </div>
         </Card>
 
-        <Card title="Signal processing" icon={Sigma}>
-          <div className="grid grid-cols-3 gap-3">
+        <Card title="Signal processing (per station)" icon={Sigma}>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            {num("outlier_mad_k", "Outlier k (MAD)", "0 = off", "0.5", 0, 10)}
+            {num("outlier_db", "Outlier floor (dB)", "Min. spike size", "1", 0, 60)}
+            {num("median_window", "Median window", "Samples; 1 = off", "1", 1, 15)}
             {num("ema_alpha", "EMA alpha (α)", "Higher = faster, noisier", "0.05", 0.05, 1)}
-            {num("median_window", "Median window", "1 = off; 3/5 removes spikes", "1", 1, 7)}
-            {num("outlier_db", "Outlier gate (dB)", "0 = off", "1", 0, 60)}
           </div>
-          <div className="text-[11.5px] text-faint mt-3 font-mono">smoothed = α·RSSI + (1−α)·previous</div>
+          <div className="text-[11.5px] text-faint mt-3 leading-snug">
+            <span className="font-mono">raw → spike rejection → median → EMA</span>. A sample further than max(k·1.4826·MAD, floor) from the recent median is dropped when isolated; two in a row in the same direction count as real movement and pass.
+          </div>
         </Card>
 
         <Card title="Freshness & signal loss" icon={Timer}>
@@ -122,12 +135,20 @@ export default function SettingsPage() {
           </div>
         </Card>
 
-        <Card title="Zone classification" icon={Sigma}>
+        <Card title="Nearest station & marker motion" icon={Move}>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            {num("zone_threshold_db", "Threshold (dB)", "Stronger by ≥", "0.5", 1)}
-            {num("zone_hysteresis_db", "Hysteresis (dB)", "Dead band", "0.5", 0)}
-            {num("zone_confirm_count", "Confirmations", "Repeated evidence", "1", 1, 10)}
-            {num("trail_length", "Trail points", "Map history", "1", 0, 500)}
+            {num("switch_margin_db", "Switch margin (dB)", "Competitor stronger by ≥", "0.5", 0, 40)}
+            {num("switch_confirm_cycles", "Switch cycles", "Consecutive fresh cycles", "1", 1, 20)}
+            {num("position_alpha", "Marker smoothing", "Per 0.5 s; higher = faster", "0.05", 0.05, 1)}
+            {num("position_deadband_m", "Deadband (m)", "Ignore smaller moves", "0.05", 0, 5)}
+            {num("max_speed_mps", "Max speed (m/s)", "0 = no limit", "0.1", 0, 20)}
+            {num("stationary_spread_m", "Stationary spread (m)", "Position variation", "0.05", 0, 5)}
+            {num("stationary_rssi_db", "Stationary RSSI (dB)", "Filtered RSSI variation", "0.5", 0, 20)}
+            {num("stationary_window_s", "Stationary window (s)", "Look-back time", "0.5", 1, 30)}
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-3">{num("trail_length", "Trail points", "Map history", "1", 0, 500)}</div>
+          <div className="text-[11.5px] text-faint mt-3 leading-snug">
+            The nearest station changes only when another station is stronger by the margin (after calibration) for the given number of cycles, or when it loses its signal. While the transmitter looks stationary the marker is smoothed harder and the deadband doubles; sustained movement resumes normal tracking. Smoothing delay is added to the uncertainty circle.
           </div>
         </Card>
 

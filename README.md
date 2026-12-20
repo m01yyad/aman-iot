@@ -41,10 +41,11 @@ To try AMAN without the hardware, switch the header toggle to **Simulation**. A 
 
   Map controls: zoom, pan and fullscreen, layer toggles, and an edit mode where you drag stations and set the real A–B distance.
 - **Localization.**
-  - Signal processing: EMA smoothing (α = 0.35, adjustable), an optional median filter and an outlier gate.
+  - Signal processing per station: spike rejection by median absolute deviation, a 5-sample median and EMA smoothing (α = 0.2), all adjustable.
+  - Stability: the nearest station only changes when another is 8 dB stronger for 3 cycles (or the current one loses its signal). The marker is smoothed, speed-limited (2 m/s), has a 0.25 m deadband and calms down when the transmitter is stationary. Smoothing delay is added to the uncertainty.
   - Distance: log-distance path-loss model, d = 10^((A − RSSI)/(10n)).
   - Position: relative position rel = dA/(dA + dB) along A–B.
-  - Zones: a 6 dB rule with hysteresis and repeated evidence.
+  - Zones: follow the nearest-station decision (near X, or between stations when uncertain).
   - 2-D (optional): with a third receiver off the A–B line, weighted least-squares trilateration with an uncertainty circle. The estimate falls back to the A–B line when the third receiver is stale. See [docs/LOCALIZATION.md](docs/LOCALIZATION.md#3b-2-d-position-with-a-third-receiver-station-c).
 - **Honest status handling.**
   - Status: searching, partial (one receiver offline), stale, signal lost, or system fault (no receivers).
@@ -54,8 +55,8 @@ To try AMAN without the hardware, switch the header toggle to **Simulation**. A 
   - Register a fictional child and their BLE tag, then open a report.
   - When the tag is detected, a prominent alert appears: it highlights the station, focuses the map and plays a sound (which you can mute). Repeat alerts are suppressed.
   - Recovery is confirmed only by an operator.
-- **Calibration wizard.** Takes at least 10 samples at 1 m (or another known distance) and uses their median. It shows the spread and warns if it is too large.
-- **Diagnostics.** Raw and parsed serial logs per port, counters, reconnect and restart-board buttons, and hints for common problems.
+- **Calibration wizard.** Takes at least 20 samples at 1 m (or another known distance) and uses their median. It shows the spread and warns if it is too large.
+- **Diagnostics.** A live localization pipeline view (raw, median and filtered RSSI, distance, age, rate, rejected spikes, the selected station and the reason for every switch, marker motion state), raw and parsed serial logs per port, counters, reconnect and restart-board buttons, and hints for common problems.
 - **Evaluation mode.**
   - Accuracy runs: record ground-truth distances against estimates and get MAE, RMSE, bias, zone accuracy and RSSI standard deviation.
   - Latency trials: detection, signal loss and reconnection.
@@ -74,7 +75,7 @@ backend/            FastAPI server, serial and simulation data sources, tracking
   app/services/     serial_parser, serial_manager, simulation, localization, tracking_engine, ...
   tests/            pytest suite (+ a real captured serial log fixture)
 frontend/           React + TypeScript dashboard (built into frontend/dist)
-firmware/           Original ESP32 sketches (unchanged) and an optional v2 in firmware/v2
+firmware/           Original ESP32 sketches (unchanged), optional v2 in firmware/v2, fast-sampling v3 (A, B, C) in firmware/v3
 docs/               Technical documentation (see below)
 setup.bat           One-time setup
 start.bat           Start AMAN and open the browser
@@ -104,4 +105,4 @@ dev.bat             Developer mode (hot reload) / `dev.bat test`
 
 ## Verification status
 
-The automated tests (106 backend tests and the frontend type-check) cover the parser, serial manager, localization (1-D and 2-D), the laptop Bluetooth receiver, the tracking engine, the face-data API and the API in software. On real hardware, **both stations ran at the same time** and each was identified from its boot banner (COM5 = Station B, COM6 = Station A). The **laptop Bluetooth receiver** was verified on its own: it saw the real beacon in every scan window. A 2-D run with all three receivers together, localization accuracy and latency have **not** been measured yet. The procedure is in [docs/TESTING_AND_EVALUATION.md](docs/TESTING_AND_EVALUATION.md), and no experimental results are claimed here.
+The automated tests (118 backend tests and the frontend type-check) cover the parser, serial manager, localization (1-D and 2-D), the laptop Bluetooth receiver, the tracking engine, the stability filters (with synthetic RSSI), the face-data API and the API in software. On real hardware, **both stations ran at the same time** and each was identified from its boot banner (COM5 = Station B, COM6 = Station A). The **laptop Bluetooth receiver** was verified on its own: it saw the real beacon in every scan window. A 2-D run with all three receivers together, localization accuracy and latency have **not** been measured yet. The procedure is in [docs/TESTING_AND_EVALUATION.md](docs/TESTING_AND_EVALUATION.md), and no experimental results are claimed here.

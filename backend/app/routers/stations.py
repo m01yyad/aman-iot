@@ -9,6 +9,7 @@ from sqlalchemy import select
 
 from ..deps import Container, get_container
 from ..models import CalibrationRecord, MapConfig, Station
+from ..services.calibration import MIN_SAMPLES
 from ..schemas import CalibrationManual, CalibrationStart, MapUpdate, StationOut, StationUpdate
 
 router = APIRouter(prefix="/api", tags=["stations"])
@@ -125,8 +126,8 @@ async def calibration_apply(c: Container = Depends(get_container)) -> dict:
     status = t.calibration_status()
     if not status:
         raise HTTPException(400, "No calibration session")
-    if status["count"] < 10:
-        raise HTTPException(400, "Insufficient samples: at least 10 valid RSSI samples are required.")
+    if status["count"] < MIN_SAMPLES:
+        raise HTTPException(400, f"Insufficient samples: at least {MIN_SAMPLES} valid RSSI samples are required.")
     proposed = status.get("proposed")
     if not proposed:
         raise HTTPException(400, "No result could be computed from the collected samples.")

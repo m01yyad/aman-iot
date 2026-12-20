@@ -33,16 +33,21 @@ def test_filter_smooths_noise():
     assert -62 < out.smoothed < -59
 
 
-def test_filter_holds_single_outlier_and_accepts_confirmed_jump():
-    f = RssiFilter(alpha=0.35, outlier_db=15)
-    f.update(-60)
+def test_filter_rejects_isolated_spike_and_accepts_sustained_change():
+    f = RssiFilter(alpha=0.35, median_window=1, outlier_db=8, mad_k=3)
+    for v in [-60, -61, -60, -59, -60]:
+        f.update(v)
+    before = f.smoothed
     r = f.update(-90)  # single spike (multipath fade)
-    assert not r.accepted and r.smoothed == -60
+    assert not r.accepted and r.smoothed == before and "spike" in r.reason
     r = f.update(-60)  # back to normal: spike discarded
-    assert r.accepted and r.smoothed == pytest.approx(-60)
+    assert r.accepted and r.smoothed == pytest.approx(-60, abs=0.5)
     f.update(-85)
-    r = f.update(-86)  # confirmed real move
-    assert r.accepted and r.smoothed < -70
+    r = f.update(-86)  # second sample in the same direction: real movement
+    assert r.accepted and "sustained" in r.reason and r.smoothed < -65
+    for _ in range(6):
+        r = f.update(-85)
+    assert r.accepted and r.smoothed < -80  # the filter follows the new level
 
 
 def test_median_window_removes_spike():

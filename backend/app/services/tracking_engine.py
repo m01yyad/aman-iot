@@ -32,6 +32,7 @@ from .localization import (
     anchors_span_2d,
 )
 from .observations import LinkState, LinkStatus, Observation, ObservationKind
+from .stability import MotionConfig, NearestStationSelector, PositionSmoother
 
 
 class TrackingStatus(str, Enum):
@@ -49,9 +50,10 @@ DETECTED_STATUSES = {TrackingStatus.TRACKING, TrackingStatus.PARTIAL}
 
 @dataclass
 class TrackingConfig:
-    ema_alpha: float = 0.35
-    median_window: int = 1
-    outlier_db: float = 15.0
+    ema_alpha: float = 0.2
+    median_window: int = 5
+    outlier_db: float = 8.0  # minimum deviation (dB) before a sample can be called a spike
+    outlier_mad_k: float = 3.0  # MAD multiplier; 0 disables outlier rejection
     fresh_timeout_s: float = 5.0
     lost_timeout_s: float = 10.0
     zone_threshold_db: float = 6.0
@@ -61,7 +63,27 @@ class TrackingConfig:
     stability_window: int = 8
     min_rssi_sigma_db: float = 2.0
     enable_2d: bool = True  # use a third receiver (if fresh) for a 2-D position
-    near_ratio: float = 0.6  # 2-D zone: "near X" when dist(X) <= ratio * dist(next nearest)
+    # Nearest-station hysteresis
+    switch_margin_db: float = 8.0
+    switch_confirm_cycles: int = 3
+    # Marker smoothing
+    position_alpha: float = 0.35
+    position_deadband_m: float = 0.25
+    max_speed_mps: float = 2.0
+    stationary_spread_m: float = 0.5
+    stationary_rssi_db: float = 3.0
+    stationary_window_s: float = 3.0
+
+    def motion(self) -> MotionConfig:
+        return MotionConfig(
+            alpha=self.position_alpha,
+            deadband_m=self.position_deadband_m,
+            max_speed_mps=self.max_speed_mps,
+            stationary_window_s=self.stationary_window_s,
+            stationary_spread_m=self.stationary_spread_m,
+            stationary_rssi_db=self.stationary_rssi_db,
+            reset_after_s=self.lost_timeout_s,
+        )
 
 
 @dataclass
@@ -88,6 +110,8 @@ class StationTrack:
     detections: int = 0
     not_detected: int = 0
     rejected: int = 0
+    last_reject_reason: str | None = None
+    last_median: float | None = None
     recent_raw: deque[float] = field(default_factory=lambda: deque(maxlen=8))
     history: deque[tuple[float, int, float]] = field(default_factory=lambda: deque(maxlen=900))
 
@@ -122,6 +146,8 @@ class TrackingEngine:
         self.last_zone: dict[str, Any] | None = None  # most recent zone (incl. single-station coverage)
         self.trail: deque[dict[str, float]] = deque(maxlen=self.config.trail_length)
         self.ever_detected = False
+        self.selector = NearestStationSelector(self.config.switch_margin_db, self.config.switch_confirm_cycles)
+        self.smoother = PositionSmoother(self.config.motion())
         for s in stations or []:
             self.upsert_station(s)
 
@@ -132,7 +158,7 @@ class TrackingEngine:
 
     def _new_filter(self) -> RssiFilter:
         c = self.config
-        return RssiFilter(alpha=c.ema_alpha, median_window=c.median_window, outlier_db=c.outlier_db)
+        return RssiFilter(alpha=c.ema_alpha, median_window=c.median_window, outlier_db=c.outlier_db, mad_k=c.outlier_mad_k)
 
     def update_config(self, config: TrackingConfig) -> None:
         old = self.config
@@ -140,6 +166,7 @@ class TrackingEngine:
         for t in self.tracks.values():
             t.filter.alpha = config.ema_alpha
             t.filter.outlier_db = config.outlier_db
+            t.filter.mad_k = config.outlier_mad_k
             if old.median_window != config.median_window:
                 smoothed = t.filter.smoothed
                 t.filter = self._new_filter()
@@ -149,6 +176,9 @@ class TrackingEngine:
         self.classifier.threshold_db = config.zone_threshold_db
         self.classifier.hysteresis_db = config.zone_hysteresis_db
         self.classifier.confirm_count = config.zone_confirm_count
+        self.selector.margin_db = config.switch_margin_db
+        self.selector.confirm_cycles = config.switch_confirm_cycles
+        self.smoother.config = config.motion()
         if self.trail.maxlen != config.trail_length:
             self.trail = deque(self.trail, maxlen=config.trail_length)
 
@@ -262,22 +292,12 @@ class TrackingEngine:
         y = min(max(pos.y, min(ys) - margin), max(ys) + margin)
         return Position2D(x, y, min(max(pos.sigma, 0.2), 5.0), pos.residual_rms)
 
-    def _zone_2d(self, x_m: float, y_m: float) -> Zone:
-        """Near the closest receiver when clearly closer to it than to the next one."""
-        mpu = self.meters_per_unit
-        ranked = sorted(
-            (math.hypot(st.map_x * mpu - x_m, st.map_y * mpu - y_m), sid)
-            for sid, st in self.stations.items()
-            if self.in_use(sid)
-        )
-        if len(ranked) < 2:
+    def _selector_zone(self) -> Zone:
+        """Zone label consistent with the nearest-station selector: near X only when X is clearly nearest."""
+        cur = self.selector.current
+        if cur is None or self.selector.uncertain:
             return Zone.OVERLAP
-        (d1, nearest), (d2, _) = ranked[0], ranked[1]
-        current = self.classifier.zone
-        ratio = self.config.near_ratio
-        if current == self._near_zone(nearest) and current != Zone.OVERLAP:
-            ratio += 0.1  # hysteresis: stay near X a little longer
-        return self._near_zone(nearest) if d1 <= ratio * d2 else Zone.OVERLAP
+        return self._near_zone(cur)
 
     def is_operational(self, station_id: str) -> bool:
         link = self.links.get(station_id)
@@ -292,28 +312,35 @@ class TrackingEngine:
         """Process one observation. Returns a measurement dict for detections."""
         track = self._track(obs.station_id)
         if obs.kind == ObservationKind.DETECTION and obs.rssi is not None:
+            if track.last_detection_ts is not None and obs.timestamp - track.last_detection_ts > self.config.fresh_timeout_s:
+                track.filter.reset()  # readings from before a signal gap must not bias the new ones
             result = track.filter.update(obs.rssi)
             track.last_detection_ts = obs.timestamp
             track.last_raw = obs.rssi
             track.last_mac = obs.mac
             track.detections += 1
+            track.last_median = result.median
             if not result.accepted:
                 track.rejected += 1
+                track.last_reject_reason = result.reason
             track.recent_raw.append(float(obs.rssi))
-            track.history.append((obs.timestamp, obs.rssi, result.smoothed))
+            smoothed = result.smoothed if result.smoothed is not None else float(obs.rssi)
+            track.history.append((obs.timestamp, obs.rssi, smoothed))
             if obs.mac:
                 self.child_mac = obs.mac
             if obs.child_id:
                 self.child_id = obs.child_id
             self.ever_detected = True
-            self._recompute_estimate(obs.timestamp)
+            if result.accepted:
+                self._select_nearest(obs.station_id, obs.timestamp)
+                self._recompute_estimate(obs.timestamp)
             st = self.stations.get(obs.station_id)
-            dist = estimate_distance(result.smoothed, st.rssi_at_1m, st.path_loss_exponent) if st else None
+            dist = estimate_distance(smoothed, st.rssi_at_1m, st.path_loss_exponent) if st else None
             return {
                 "station_id": obs.station_id,
                 "t": obs.timestamp,
                 "raw": obs.rssi,
-                "smoothed": round(result.smoothed, 2),
+                "smoothed": round(smoothed, 2),
                 "accepted": result.accepted,
                 "distance_m": _r(dist),
                 "mac": obs.mac,
@@ -330,6 +357,51 @@ class TrackingEngine:
 
     def _sigma(self, track: StationTrack) -> float:
         return max(std_dev(list(track.recent_raw)), self.config.min_rssi_sigma_db)
+
+    def level_db(self, station_id: str) -> float | None:
+        """Calibrated signal level: filtered RSSI minus the station's 1 m reference."""
+        st, t = self.stations.get(station_id), self.tracks.get(station_id)
+        if not st or not t or t.smoothed is None:
+            return None
+        return t.smoothed - st.rssi_at_1m
+
+    def _select_nearest(self, station_id: str, now: float) -> None:
+        levels = {sid: lvl for sid in self.fresh_stations(now) if (lvl := self.level_db(sid)) is not None}
+        lost_info = None
+        cur = self.selector.current
+        if cur is not None and cur not in levels:
+            t = self.tracks.get(cur)
+            if not self.is_operational(cur):
+                lost_info = "receiver offline"
+            elif t and t.last_detection_ts is not None:
+                lost_info = f"no detection for {now - t.last_detection_ts:.1f} s"
+        self.selector.observe(now, station_id, levels, lost_info)
+
+    def _signal_stable(self, station_ids: list[str], now: float) -> bool:
+        """Filtered RSSI of every station moved less than the stationary limit recently."""
+        window = self.config.stationary_window_s
+        for sid in station_ids:
+            vals = [sm for ts, _raw, sm in reversed(self.tracks[sid].history) if now - ts <= window] if sid in self.tracks else []
+            if len(vals) >= 2 and max(vals) - min(vals) > self.config.stationary_rssi_db:
+                return False
+        return True
+
+    def _smooth_position(self, now: float, x_units: float, y_units: float, station_ids: list[str]) -> tuple[float, float]:
+        mpu = self.meters_per_unit
+        dx, dy = self.smoother.update(now, x_units * mpu, y_units * mpu, self._signal_stable(station_ids, now))
+        return dx / mpu, dy / mpu
+
+    def _rel_of(self, x_units: float, y_units: float) -> float:
+        """Projection parameter of a map point onto the A-B segment (0 = A, 1 = B)."""
+        pair = self.pair
+        if not pair:
+            return 0.5
+        a, b = self.stations[pair[0]], self.stations[pair[1]]
+        dx, dy = b.map_x - a.map_x, b.map_y - a.map_y
+        l2 = dx * dx + dy * dy
+        if l2 < 1e-9:
+            return 0.5
+        return min(max(((x_units - a.map_x) * dx + (y_units - a.map_y) * dy) / l2, 0.0), 1.0)
 
     def _recompute_estimate(self, now: float) -> None:
         pair = self.pair
@@ -358,24 +430,37 @@ class TrackingEngine:
                 "method": "line",
             }
             pos = self._position_2d(fresh_all) if self.config.enable_2d and len(fresh_all) >= 3 else None
+            mpu = self.meters_per_unit
             if pos is not None:
-                mpu = self.meters_per_unit
-                zone = self.classifier.propose(self._zone_2d(pos.x, pos.y))
+                raw_x, raw_y = pos.x / mpu, pos.y / mpu
+                used = list(fresh_all)
+            else:
+                pt = self._point(rel)
+                assert pt is not None
+                raw_x, raw_y = pt
+                used = [a_id, b_id]
+            x, y = self._smooth_position(now, raw_x, raw_y, used)
+            lag_m = self.smoother.lag_m or 0.0
+            est.update(raw_x=raw_x, raw_y=raw_y, x=x, y=y, lag_m=lag_m)
+            if pos is not None:
                 est.update(
                     method="2d",
-                    x=pos.x / mpu,
-                    y=pos.y / mpu,
-                    sigma_xy_m=pos.sigma,
+                    # smoothing delay is added to the uncertainty, never hidden
+                    sigma_xy_m=math.hypot(pos.sigma, lag_m),
                     residual_m=pos.residual_rms,
-                    stations_used=list(fresh_all),
+                    stations_used=used,
                 )
             else:
-                zone = self.classifier.update(diff)
+                est["rel"] = self._rel_of(x, y)
+                D = max(self.physical_distance_m, 0.1)
+                est["sigma_rel"] = min(math.hypot(sigma_rel, lag_m / D), 0.5)
+            zone = self.classifier.force(self._selector_zone())
             est["zone"] = zone.value
             self.estimate = est
             self.last_known = dict(est)
             self.last_zone = {"t": now, "zone": zone.value}
-            self.trail.append({"t": now, "rel": rel, "x": est.get("x"), "y": est.get("y")})
+            if not self.smoother.held or not self.trail:  # a deadband hold is not a new trail point
+                self.trail.append({"t": now, "rel": est["rel"], "x": x, "y": y})
         elif fresh_all:
             best = self._best_fresh(fresh_all)
             zone = self._coverage_zone(best) if best else Zone.UNKNOWN
@@ -425,7 +510,7 @@ class TrackingEngine:
         D = self.physical_distance_m
         sigma_rel = est.get("sigma_rel")
         is_2d = est.get("method") == "2d" and est.get("x") is not None
-        pt = (est["x"], est["y"]) if is_2d else self._point(est["rel"])
+        pt = (est["x"], est["y"]) if est.get("x") is not None else self._point(est["rel"])
         mpu = self.meters_per_unit
         sigma_xy = est.get("sigma_xy_m") if is_2d else None
         dist_a_2d = None
@@ -451,6 +536,9 @@ class TrackingEngine:
             "rssi_diff_db": _r(est.get("rssi_diff_db"), 1),
             "zone": est.get("zone"),
             "coverage_only": bool(est.get("coverage_only")),
+            "raw_x": _r(est.get("raw_x")),
+            "raw_y": _r(est.get("raw_y")),
+            "lag_m": _r(est.get("lag_m")),
         }
 
     def snapshot(self, now: float) -> dict[str, Any]:
@@ -466,7 +554,9 @@ class TrackingEngine:
             fresh_ids = list(estimate["stations_used"]) if is_2d and estimate else [s for s in pair if s in fresh_all]
         else:
             fresh_ids = fresh_all
-        best = self._best_fresh(fresh_all) if status == TrackingStatus.PARTIAL else None
+        best = None
+        if status == TrackingStatus.PARTIAL:
+            best = self.selector.current if self.selector.current in fresh_all else self._best_fresh(fresh_all)
 
         if status == TrackingStatus.TRACKING:
             zone = self.classifier.zone
@@ -475,21 +565,11 @@ class TrackingEngine:
         else:
             zone = Zone.UNKNOWN
 
+        # Nearest station: hysteresis selector (switch needs a clear margin over several cycles).
         nearest, nearest_certain = None, False
-        near_station = {v: k for k, v in ((sid, self._near_zone(sid)) for sid in self.stations) if v != Zone.OVERLAP}
-        if pair and status == TrackingStatus.TRACKING:
-            ta, tb = self.tracks[pair[0]], self.tracks[pair[1]]
-            if zone in near_station:
-                nearest, nearest_certain = near_station[zone], True
-            elif is_2d and estimate:
-                nearest = min(
-                    estimate["stations_used"],
-                    key=lambda sid: math.hypot(self.stations[sid].map_x - estimate["x"], self.stations[sid].map_y - estimate["y"]),
-                )
-            elif ta.smoothed is not None and tb.smoothed is not None:
-                nearest = pair[0] if ta.smoothed >= tb.smoothed else pair[1]
-        elif status == TrackingStatus.PARTIAL and best:
-            nearest, nearest_certain = best, True
+        sel = self.selector
+        if status in DETECTED_STATUSES and sel.current in fresh_all:
+            nearest, nearest_certain = sel.current, not sel.uncertain
 
         stations_view = []
         for sid, st in self.stations.items():
@@ -497,6 +577,7 @@ class TrackingEngine:
             link = self.links.get(sid)
             age = (now - t.last_detection_ts) if t.last_detection_ts is not None else None
             dist = estimate_distance(t.smoothed, st.rssi_at_1m, st.path_loss_exponent) if t.smoothed is not None else None
+            rate = sum(1 for ts, _r_, _s in reversed(t.history) if now - ts <= 5.0) / 5.0 if t.history else 0.0
             stations_view.append(
                 {
                     "station_id": sid,
@@ -518,6 +599,11 @@ class TrackingEngine:
                     "detections": t.detections,
                     "not_detected": t.not_detected,
                     "rejected_outliers": t.rejected,
+                    "last_reject_reason": t.last_reject_reason,
+                    "median_rssi": _r(t.last_median, 1),
+                    "level_db": _r(self.level_db(sid), 1),
+                    "rate_hz": round(rate, 2),
+                    "outlier_limit_db": _r(t.filter.outlier_threshold(), 1),
                     "rssi_at_1m": st.rssi_at_1m,
                     "path_loss_exponent": st.path_loss_exponent,
                     "calibrated": st.calibrated,
@@ -586,6 +672,8 @@ class TrackingEngine:
             "total_receivers": len(in_use),
             "degraded": self.has_receivers and 0 < operational_count < len(in_use),
             "stations": stations_view,
+            "selection": sel.view(),
+            "motion": {**self.smoother.view(), "active": estimate is not None},
             "fresh_timeout_s": self.config.fresh_timeout_s,
             "lost_timeout_s": self.config.lost_timeout_s,
         }

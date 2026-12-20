@@ -37,59 +37,97 @@ def ema(current: float, previous: float | None, alpha: float) -> float:
     return alpha * current + (1.0 - alpha) * previous
 
 
+MAD_TO_SIGMA = 1.4826  # MAD * 1.4826 estimates the standard deviation of normal noise
+
+
 @dataclass
 class FilterResult:
-    smoothed: float
-    accepted: bool  # False when the sample was held back as a suspected outlier
-    median_input: float
+    smoothed: float | None
+    accepted: bool  # False when the sample was rejected as an isolated spike
+    median: float | None  # rolling median of the accepted samples
+    reason: str | None = None  # why a sample was rejected / why the window was reset
 
 
 @dataclass
 class RssiFilter:
-    """Median window (optional) + outlier gate + EMA.
+    """Per-station RSSI filter: MAD spike rejection -> rolling median -> EMA.
 
-    * ``median_window`` = 1 disables the median stage (default; keeps the
-      marker responsive at ~1 sample / 2.5 s). 3 or 5 removes single spikes.
-    * A sample that jumps more than ``outlier_db`` away from the current
-      smoothed value is held back once. If the next sample confirms the jump
-      (also far away, same direction) both are accepted: it was a real move,
-      not a multipath spike.
+    1. **Outlier rejection (median absolute deviation).** A sample is compared
+       with the median of the last ``history_len`` raw samples. It is an
+       outlier when it deviates by more than ``max(mad_k * 1.4826 * MAD,
+       outlier_db)``; the dB floor keeps tiny MADs (very steady signal) from
+       rejecting ordinary 2-3 dB jitter. An *isolated* outlier is dropped.
+       ``sustain_count`` consecutive outliers in the same direction are a real
+       change (the person moved): they are accepted and the windows restart at
+       the new level, so sustained movement is never filtered away.
+    2. **Rolling median** of the last ``median_window`` accepted samples.
+    3. **EMA** of that median with ``alpha``.
+
+    ``mad_k`` = 0 disables stage 1, ``median_window`` = 1 disables stage 2.
     """
 
-    alpha: float = 0.35
-    median_window: int = 1
-    outlier_db: float = 15.0
+    alpha: float = 0.2
+    median_window: int = 5
+    outlier_db: float = 8.0
+    mad_k: float = 3.0
+    sustain_count: int = 2
+    history_len: int = 9
     smoothed: float | None = None
-    _window: deque[float] = field(default_factory=lambda: deque(maxlen=1))
-    _held: float | None = None
+    median: float | None = None
+    _accepted: deque[float] = field(default_factory=deque)
+    _history: deque[float] = field(default_factory=deque)
+    _streak: list[float] = field(default_factory=list)
 
     def __post_init__(self) -> None:
-        self._window = deque(maxlen=max(1, int(self.median_window)))
+        self._accepted = deque(maxlen=max(1, int(self.median_window)))
+        self._history = deque(maxlen=max(3, int(self.history_len)))
 
     def reset(self) -> None:
         self.smoothed = None
-        self._window.clear()
-        self._held = None
+        self.median = None
+        self._accepted.clear()
+        self._history.clear()
+        self._streak.clear()
+
+    def outlier_threshold(self) -> float | None:
+        """Current rejection threshold in dB (None while too few samples)."""
+        if self.mad_k <= 0 or len(self._history) < 4:
+            return None
+        center = statistics.median(self._history)
+        mad = statistics.median(abs(h - center) for h in self._history)
+        return max(self.mad_k * MAD_TO_SIGMA * mad, self.outlier_db)
 
     def update(self, rssi: float) -> FilterResult:
-        self._window.append(float(rssi))
-        value = statistics.median(self._window)
-        if self.smoothed is None:
-            self.smoothed = value
-            return FilterResult(self.smoothed, True, value)
-
-        jump = value - self.smoothed
-        if self.outlier_db > 0 and abs(jump) > self.outlier_db:
-            if self._held is None or (self._held - self.smoothed) * jump <= 0:
-                self._held = value  # first suspicious sample: hold it back
-                return FilterResult(self.smoothed, False, value)
-            # confirmed by a second sample in the same direction
-            held, self._held = self._held, None
-            self.smoothed = ema(held, self.smoothed, self.alpha)
-        else:
-            self._held = None
-        self.smoothed = ema(value, self.smoothed, self.alpha)
-        return FilterResult(self.smoothed, True, value)
+        x = float(rssi)
+        reason: str | None = None
+        threshold = self.outlier_threshold()
+        if threshold is not None:
+            center = statistics.median(self._history)
+            dev = x - center
+            if abs(dev) > threshold:
+                if self._streak and (self._streak[-1] - center) * dev <= 0:
+                    self._streak.clear()  # direction changed: not the same sustained shift
+                self._streak.append(x)
+                if len(self._streak) < max(1, self.sustain_count):
+                    return FilterResult(self.smoothed, False, self.median, f"spike {dev:+.0f} dB from median (limit {threshold:.0f} dB)")
+                # Sustained shift: restart both windows at the new level (EMA keeps the transition smooth).
+                shift = list(self._streak)
+                self._streak.clear()
+                self._history.clear()
+                self._history.extend(shift)
+                self._accepted.clear()
+                self._accepted.extend(shift[:-1])
+                reason = f"sustained change {dev:+.0f} dB accepted"
+                self._accepted.append(x)
+                self.median = statistics.median(self._accepted)
+                self.smoothed = ema(self.median, self.smoothed, self.alpha)
+                return FilterResult(self.smoothed, True, self.median, reason)
+            self._streak.clear()
+        self._history.append(x)
+        self._accepted.append(x)
+        self.median = statistics.median(self._accepted)
+        self.smoothed = ema(self.median, self.smoothed, self.alpha)
+        return FilterResult(self.smoothed, True, self.median, reason)
 
 
 def std_dev(values: list[float]) -> float:

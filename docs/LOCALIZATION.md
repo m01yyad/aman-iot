@@ -6,16 +6,24 @@ All functions described here live in `backend/app/services/localization.py` (pur
 
 ## 1. Signal processing (per station)
 
-Each detection's RSSI goes through three steps, in this order.
+Each detection's RSSI goes through these steps, in this order. All the parameters are on the Settings page.
 
 1. **Validation.** RSSI must be an integer in [−120, −1] dBm. Invalid values are rejected by the parser.
-2. **Outlier gate** (default 15 dB, 0 = off). If a sample differs from the current smoothed value by more than the gate, it is held back once. If the next sample confirms the jump, both are accepted, so a real movement is not filtered out. A single isolated spike is discarded.
-3. **Median filter** (window 1 = off; 3 or 5 removes spikes at the cost of extra latency).
-4. **Exponential moving average.**
+2. **Spike rejection (median absolute deviation).** The sample is compared with the median of the last 9 raw samples. It counts as an outlier when it is further away than max(k · 1.4826 · MAD, floor), with k = 3 and floor = 8 dB by default (k = 0 turns this off). The floor stops a very steady signal, whose MAD is close to zero, from rejecting ordinary 2–3 dB jitter.
+   - An **isolated** outlier is dropped, and the reason is shown on the Diagnostics page.
+   - **Two outliers in a row in the same direction** are a real change, because the person moved. They are accepted and the windows restart at the new level, so sustained movement is never filtered away.
+3. **Rolling median** of the last 5 accepted samples (window 1 = off).
+4. **Exponential moving average** of that median.
 
-   smoothed_t = α · RSSI_t + (1 − α) · smoothed_(t−1),  with α = 0.35 by default
+   smoothed_t = α · median_t + (1 − α) · smoothed_(t−1),  with α = 0.2 by default
 
    A higher α reacts faster but is noisier. The first sample initialises the filter.
+
+After a gap longer than the freshness timeout, the station's filter starts again, so old readings do not bias new ones.
+
+These defaults assume the **v3 station firmware**, which sends a reading about every 400 ms per station (see [HARDWARE_AND_FIRMWARE.md](HARDWARE_AND_FIRMWARE.md)). With the original firmware, which sends one reading every 2.5 s, a 5-sample median covers about 12 s, so the marker reacts slowly.
+
+Databases created before this version have their saved EMA α, median window and outlier value replaced by the new defaults once (`settings_version` 2). All other saved settings are kept.
 
 The signal stability is the standard deviation of the last 8 raw samples, with a floor of 2 dB. It is used for the uncertainty and the quality label.
 
@@ -53,27 +61,39 @@ When A, B and at least one more receiver are all fresh, and their map positions 
 3. **Weighted least squares.** The position p minimises Σ ((|p − sᵢ| − dᵢ) / σᵢ)², where σᵢ comes from the distance-error formula in section 2. The solver is Gauss–Newton, starting from the 1/d²-weighted centroid, with light damping and at most 2 m per step.
 4. **Uncertainty.** The radius σ = √((Cxx + Cyy)/2), from the covariance C = (JᵀWJ)⁻¹. It is enlarged by √(χ²/(n−2)) when the circles disagree more than their σ explains, and clamped to 0.2–5 m. The map draws it as a circle.
 5. **Bounds.** The result is clamped to the receivers' bounding box plus max(1 m, 25 % of its size), so one bad reading cannot send the marker across the map.
-6. **Zone.** In 2-D the zone is *near X* when the estimate is at most 0.6× as far from receiver X as from the next nearest one (0.7× to stay near X, as hysteresis). Otherwise it is *between stations*. The same repeated-evidence rule as section 4 applies.
+6. **Zone.** The zone follows the nearest-station selector (section 4), in both 1-D and 2-D.
 
 If the third receiver goes stale, the estimate falls back to the A–B line automatically, and the quality reasons say so. The 1-D values (rel, distance from A) are still computed in 2-D mode, so the evaluation tools keep working. 2-D can be switched off in **Settings**.
 
-## 4. Zones
+## 4. Nearest station and zones (hysteresis)
 
-The zone is decided by the difference in smoothed RSSI, Δ = RSSI_A − RSSI_B (in dB), not by the distances:
+The nearest station is chosen by `NearestStationSelector` (`backend/app/services/stability.py`). It compares **calibrated levels**: each station's filtered RSSI minus its own 1 m reference, so stations with different radios can be compared.
+
+- **Measurement cycle.** A cycle ends once every fresh station has sent a new sample. Decisions are only made at the end of a cycle, so one fast station cannot vote several times.
+- **Switching.** Another station must be at least **8 dB** stronger than the current one for **3 consecutive cycles**. One weaker cycle resets the count.
+- **Signal lost.** When the current station is no longer fresh (no detection within the freshness timeout, or receiver offline), the strongest fresh station takes over immediately.
+- **Ambiguous readings.** The previous station is kept and marked **uncertain** when another station is stronger but not yet by the margin, or is within half the margin (4 dB) of it.
+- **Diagnostics.** Every switch is recorded with its time and reason, for example *"Station_B stronger than Station_A by 9.2 dB for 3 consecutive cycles"*. The last 15 are shown on the Diagnostics page.
 
 | Condition | Zone |
 | --- | --- |
-| Δ ≥ +6 dB | Near Station A |
-| Δ ≤ −6 dB | Near Station B |
-| otherwise | Between stations (overlap) |
+| Station X selected and not uncertain | Near Station X |
+| Selected station uncertain | Between stations (overlap) |
 | only A detects (fresh) | Station A coverage (no position) |
 | only B detects (fresh) | Station B coverage (no position) |
-| A and B not both fresh, but some receiver is | Coverage of the closest fresh receiver (A, B or C) |
+| A and B not both fresh, but some receiver is | Coverage of the selected (or closest) fresh receiver |
 
-Two mechanisms stop the zone from flickering:
+The older zone-threshold settings (`zone_threshold_db`, `zone_hysteresis_db`, `zone_confirm_count`) are still stored but are no longer used.
 
-- **Hysteresis (2 dB).** Once the zone is "Near A", it only leaves when Δ falls below 6 − 2 = 4 dB.
-- **Repeated evidence (3).** A new comparative zone is adopted only after 3 consecutive evaluations agree. A transition out of unknown or single-station coverage is adopted immediately.
+## 4b. Marker smoothing and stationary detection
+
+The raw position (a point on the A–B line, or the 2-D fix) goes through `PositionSmoother` before it is drawn. Positions are in metres.
+
+1. **Smoothing.** The marker closes a fraction α = 0.35 of the gap to the raw estimate every 0.5 s. The step is scaled by elapsed time, so the smoothing does not depend on how often readings arrive.
+2. **Speed limit.** The marker never moves faster than 2 m/s, which is enough for a running child. This stops it teleporting between stations because of one bad estimate.
+3. **Deadband.** Moves smaller than 0.25 m are not drawn. The internal position still follows, so slow drift builds up and is shown once it passes the deadband.
+4. **Stationary detection.** The transmitter counts as stationary when the raw estimates over the last 3 s spread less than 0.5 m (RMS) **and** every station's filtered RSSI changed by less than 3 dB. While stationary, smoothing is 0.3× and the deadband doubles. Three consecutive estimates further than max(2 × deadband, spread) from the marker count as real movement, and normal tracking resumes.
+5. **Honesty.** The marker is never locked. The distance between the marker and the raw estimate (`lag_m`) is shown on the Diagnostics page and **added to the uncertainty** circle or band, so the delay is visible rather than hidden.
 
 ## 5. Freshness, missing data and status
 
@@ -114,7 +134,7 @@ The reasons are shown next to the label in the child panel.
 
 The Stations → Calibration wizard offers two modes:
 
-- **RSSI at 1 m.** Place the transmitter exactly 1 m from the station, with nothing in between and the same orientation as in use. Collect at least 10 samples. The **median** becomes A for that station. The spread is shown live and graded: good ≤ 2.5 dB, fair ≤ 5 dB, poor above. Warnings are raised for a spread > 5 dB, no samples in 12 s, the station offline, or a 1 m median stronger than −35 dBm (too close, or wrong distance).
+- **RSSI at 1 m.** Place the transmitter exactly 1 m from the station, with nothing in between and the same orientation as in use. Collect at least 20 samples. The **median** becomes A for that station. The spread is shown live and graded: good ≤ 2.5 dB, fair ≤ 5 dB, poor above. Warnings are raised for a spread > 5 dB, no samples in 12 s, the station offline, or a 1 m median stronger than −35 dBm (too close, or wrong distance).
 - **Path-loss exponent.** At a known distance d ≠ 1 m, with A already calibrated: n = (A − RSSI_median) / (10 · log10(d)).
 
 Results are stored in `calibration_records` and applied to the station, which is then marked calibrated. You can also enter parameters manually or reset a station to the defaults.

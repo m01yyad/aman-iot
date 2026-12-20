@@ -2,9 +2,9 @@
 
 Produces the same observation types as the serial source, tagged with
 ``DataMode.SIMULATION``, so the full pipeline (filtering, localization,
-alerts, UI) can be exercised without hardware. It mimics the real firmware
-timing: each station scans for ~2 s, waits 500 ms, and reports at most one
-detection per scan.
+alerts, UI) can be exercised without hardware. It mimics the v3 station
+firmware: continuous scanning, ~2-4 advertisements per 400 ms window, and one
+aggregated (median) detection per window, or "not detected".
 
 Simulated RSSI = A_sim - 10 * n_sim * log10(d) + Gaussian noise
 (+ occasional multipath fade), where d is the true distance between the
@@ -32,8 +32,8 @@ from .observations import (
     StationDataSource,
 )
 
-SCAN_DURATION_S = 2.0
-SCAN_DELAY_S = 0.5
+WINDOW_S = 0.4  # v3 firmware reporting window
+ADVERTS_PER_WINDOW = (2, 4)  # beacon advertises every 100-200 ms
 DETECTION_FLOOR_DBM = -95.0
 
 
@@ -171,38 +171,37 @@ class SimulationDataSource(StationDataSource):
             self._sink.submit(obs)
 
     async def _station_loop(self, station_id: str, phase: float) -> None:
-        await asyncio.sleep(phase)
+        await asyncio.sleep(phase * WINDOW_S)
         while True:
+            await asyncio.sleep(WINDOW_S + self._rng.uniform(-0.03, 0.03))
             if station_id in self.disconnected:
-                await asyncio.sleep(0.5)
                 continue
             now = time.time()
             self._emit(Observation(station_id, ObservationKind.SCAN_STARTED, DataMode.SIMULATION, now, port="SIM"))
-            await asyncio.sleep(self._rng.uniform(0.2, 1.2))
-            if station_id in self.disconnected:
-                continue
-            detected = False
             dist = self.true_distance_m(station_id)
+            samples: list[float] = []
             if self.transmitter_on and dist is not None:
-                rssi = self.simulated_rssi(dist)
-                if rssi > DETECTION_FLOOR_DBM:
-                    detected = True
-                    self._emit(
-                        Observation(
-                            station_id,
-                            ObservationKind.DETECTION,
-                            DataMode.SIMULATION,
-                            time.time(),
-                            rssi=int(round(rssi)),
-                            mac="00:00:00:51:4d:01",  # clearly synthetic MAC
-                            child_id="AMAN_CHILD_001",
-                            port="SIM",
-                        )
+                for _ in range(self._rng.randint(*ADVERTS_PER_WINDOW)):
+                    rssi = self.simulated_rssi(dist)
+                    if rssi > DETECTION_FLOOR_DBM:
+                        samples.append(rssi)
+            if samples:
+                samples.sort()
+                median = samples[len(samples) // 2] if len(samples) % 2 else (samples[len(samples) // 2 - 1] + samples[len(samples) // 2]) / 2
+                self._emit(
+                    Observation(
+                        station_id,
+                        ObservationKind.DETECTION,
+                        DataMode.SIMULATION,
+                        now,
+                        rssi=int(round(median)),
+                        mac="00:00:00:51:4d:01",  # clearly synthetic MAC
+                        child_id="AMAN_CHILD_001",
+                        port="SIM",
                     )
-            await asyncio.sleep(SCAN_DURATION_S - 1.2 + self._rng.uniform(0, 0.4))
-            if not detected and station_id not in self.disconnected:
-                self._emit(Observation(station_id, ObservationKind.NOT_DETECTED, DataMode.SIMULATION, time.time(), port="SIM"))
-            await asyncio.sleep(SCAN_DELAY_S)
+                )
+            else:
+                self._emit(Observation(station_id, ObservationKind.NOT_DETECTED, DataMode.SIMULATION, now, port="SIM"))
 
     async def _walk_loop(self) -> None:
         """Optional 'patrol' that walks the transmitter between the stations."""

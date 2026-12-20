@@ -36,6 +36,14 @@ export interface StationView {
   detections: number;
   not_detected: number;
   rejected_outliers: number;
+  last_reject_reason?: string | null;
+  /** Rolling median of the accepted samples (before EMA). */
+  median_rssi?: number | null;
+  /** Calibrated level: filtered RSSI minus this station's 1 m reference. */
+  level_db?: number | null;
+  /** Detections per second over the last 5 s. */
+  rate_hz?: number;
+  outlier_limit_db?: number | null;
   rssi_at_1m: number;
   path_loss_exponent: number;
   calibrated: boolean;
@@ -66,6 +74,39 @@ export interface EstimateView {
   distance_from_a_2d_m: number | null;
   residual_m: number | null;
   stations_used: string[] | null;
+  /** Unsmoothed estimate (map units) and the distance between it and the marker. */
+  raw_x?: number | null;
+  raw_y?: number | null;
+  lag_m?: number | null;
+}
+
+export interface StationSwitch {
+  t: number;
+  from: string | null;
+  to: string;
+  reason: string;
+}
+
+export interface SelectionView {
+  station: string | null;
+  certain: boolean;
+  candidate: string | null;
+  streak: number;
+  confirm_cycles: number;
+  margin_db: number;
+  margin_now_db: number | null;
+  reason: string;
+  cycles: number;
+  switches: StationSwitch[];
+}
+
+export interface MotionView {
+  active: boolean;
+  stationary: boolean;
+  held_by_deadband: boolean;
+  speed_limited: boolean;
+  lag_m: number | null;
+  spread_m: number | null;
 }
 
 export interface TrackingSnapshot {
@@ -94,6 +135,8 @@ export interface TrackingSnapshot {
   total_receivers: number;
   degraded: boolean;
   stations: StationView[];
+  selection?: SelectionView;
+  motion?: MotionView;
   fresh_timeout_s: number;
   lost_timeout_s: number;
   mode: Mode;
@@ -324,6 +367,16 @@ export interface RuntimeSettings {
   ema_alpha: number;
   median_window: number;
   outlier_db: number;
+  outlier_mad_k: number;
+  switch_margin_db: number;
+  switch_confirm_cycles: number;
+  position_alpha: number;
+  position_deadband_m: number;
+  max_speed_mps: number;
+  stationary_spread_m: number;
+  stationary_rssi_db: number;
+  stationary_window_s: number;
+  settings_version?: number;
   fresh_timeout_s: number;
   lost_timeout_s: number;
   station_silence_timeout_s: number;

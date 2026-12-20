@@ -127,7 +127,7 @@ class ReportResolve(BaseModel):
 class CalibrationStart(BaseModel):
     station_id: str
     distance_m: float = Field(1.0, gt=0, le=50)
-    target_samples: int = Field(15, ge=10, le=100)
+    target_samples: int = Field(20, ge=20, le=200)
 
 
 class CalibrationManual(BaseModel):

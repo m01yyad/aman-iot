@@ -174,10 +174,10 @@ def test_missing_report_alert_once_and_manual_recovery(client):
 def test_calibration_workflow(client):
     client.post("/api/system/mode", json={"mode": "simulation"})
     client.post("/api/simulation/transmitter", json={"enabled": False})  # only injected samples
-    r = client.post("/api/calibration/start", json={"station_id": "Station_A", "distance_m": 1, "target_samples": 10})
+    r = client.post("/api/calibration/start", json={"station_id": "Station_A", "distance_m": 1, "target_samples": 20})
     assert r.status_code == 200
     assert client.post("/api/calibration/apply").status_code == 400  # insufficient samples
-    for v in [-61, -62, -60, -63, -61, -62, -61, -60, -62, -61]:
+    for v in [-61, -62, -60, -63, -61, -62, -61, -60, -62, -61] * 2:
         inject(client, "Station_A", v, DataMode.SIMULATION)
     assert wait_until(lambda: client.get("/api/calibration").json()["session"]["status"] == "complete")
     sess = client.get("/api/calibration").json()["session"]

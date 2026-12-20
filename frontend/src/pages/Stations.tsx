@@ -438,7 +438,7 @@ function CalibrationWizard() {
   const [stationId, setStationId] = useState<string>("Station_A");
   const [step, setStep] = useState<"reference" | "path_loss">("reference");
   const [distance, setDistance] = useState("3");
-  const [target, setTarget] = useState("15");
+  const [target, setTarget] = useState("20");
   const records = useFetch<any[]>("/api/calibration/records");
   const cal: CalibrationStatus | null = calibration;
   const station = stations.find((s) => s.station_id === (cal?.station_id ?? stationId));
@@ -510,8 +510,8 @@ function CalibrationWizard() {
                 <Input value="1.0" disabled />
               </Field>
             )}
-            <Field label={`${t("cal.samples")} (≥ 10)`}>
-              <Input type="number" min="10" max="100" value={target} onChange={(e) => setTarget(e.target.value)} />
+            <Field label={`${t("cal.samples")} (≥ 20)`}>
+              <Input type="number" min="20" max="200" value={target} onChange={(e) => setTarget(e.target.value)} />
             </Field>
             <div className="md:col-span-4 flex flex-wrap items-center gap-3">
               <Button variant="primary" icon={Play} onClick={start} disabled={!station?.online}>

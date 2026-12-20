@@ -12,7 +12,7 @@ from ..deps import Container, get_container
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
-READ_ONLY = {"operating_mode", "selected_ports"}  # changed through dedicated endpoints
+READ_ONLY = {"operating_mode", "selected_ports", "settings_version"}  # changed through dedicated endpoints
 
 
 @router.get("")

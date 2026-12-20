@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { Cpu, Eraser, Info, Pause, Play, RefreshCw, RotateCcw, Terminal, TriangleAlert, Wrench } from "lucide-react";
+import { Activity, Cpu, Eraser, Info, Pause, Play, RefreshCw, RotateCcw, Terminal, TriangleAlert, Wrench } from "lucide-react";
 import { useI18n } from "../i18n";
 import { useFetch } from "../hooks/useData";
+import { useLive } from "../hooks/useLive";
 import { api } from "../services/api";
 import { dbm, formatDuration, formatTime } from "../services/format";
-import type { PortDiagnostics, StationView } from "../types";
-import { Badge, Button, Card, Empty, KV, Notice, PageHeader, Segmented, StatusDot, cx } from "../components/ui";
+import type { PortDiagnostics, StationView, TrackingSnapshot } from "../types";
+import { Badge, Button, Card, Empty, KV, Notice, PageHeader, Segmented, StatusDot, Table, cx } from "../components/ui";
 import { useToast } from "../components/Toast";
 
 interface DiagResponse {
@@ -84,11 +85,95 @@ function Console({ port, paused }: { port: PortDiagnostics; paused: boolean }) {
   );
 }
 
+function stationName(snap: TrackingSnapshot, id: string | null | undefined): string {
+  if (!id) return "-";
+  return snap.stations.find((s) => s.station_id === id)?.name ?? id;
+}
+
+/** Live view of the localization pipeline: per-station filter stages, nearest-station decision, marker motion. */
+function LocalizationCard({ snap }: { snap: TrackingSnapshot }) {
+  const { lang } = useI18n();
+  const sel = snap.selection;
+  const motion = snap.motion;
+  const est = snap.estimate;
+  const shown = snap.stations.filter((s) => s.is_pair_member || s.in_use);
+  const num = (v: number | null | undefined, d = 2, unit = "") => (v === null || v === undefined ? "-" : `${v.toFixed(d)}${unit}`);
+  return (
+    <Card title="Localization pipeline (live)" icon={Activity} subtitle="raw → spike rejection → median → EMA → distance → position → smoothing">
+      <Table head={["Station", "Raw", "Median", "Filtered", "Level vs 1 m", "Distance", "Age", "Rate", "Spikes rejected", "Last rejection"]}>
+        {shown.map((s) => (
+          <tr key={s.station_id} className={cx(sel?.station === s.station_id && "bg-brand-soft")}>
+            <td className="whitespace-nowrap font-medium">
+              {s.name}
+              {sel?.station === s.station_id && <Badge tone="ok" className="ms-2">selected</Badge>}
+            </td>
+            <td className="tabular">{dbm(s.raw_rssi)}</td>
+            <td className="tabular">{dbm(s.median_rssi, 1)}</td>
+            <td className="tabular">{dbm(s.smoothed_rssi, 1)}</td>
+            <td className="tabular">{s.level_db == null ? "-" : `${s.level_db.toFixed(1)} dB`}</td>
+            <td className="tabular">{num(s.distance_m, 2, " m")}</td>
+            <td className={cx("tabular", s.freshness !== "fresh" && "text-warn")}>{num(s.age_s, 1, " s")}</td>
+            <td className="tabular">{num(s.rate_hz, 1, " /s")}</td>
+            <td className="tabular">
+              {s.rejected_outliers}
+              <span className="text-faint"> / {s.detections}</span>
+            </td>
+            <td className="text-muted text-[11.5px]">{s.last_reject_reason ?? "-"}</td>
+          </tr>
+        ))}
+      </Table>
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 mt-4">
+        <div>
+          <div className="text-[12px] font-medium text-muted mb-1.5">Nearest station decision</div>
+          <KV label="Selected">
+            {stationName(snap, sel?.station)} {sel && !sel.certain && <span className="text-warn text-[11.5px]">(uncertain)</span>}
+          </KV>
+          <KV label="Challenger">{sel?.candidate ? `${stationName(snap, sel.candidate)} · ${sel.streak}/${sel.confirm_cycles} cycles` : "-"}</KV>
+          <KV label="Strongest rival vs selected">{sel?.margin_now_db == null ? "-" : `${sel.margin_now_db > 0 ? "+" : ""}${sel.margin_now_db.toFixed(1)} dB (switch at +${sel.margin_db} dB)`}</KV>
+          <KV label="Cycles evaluated">{sel?.cycles ?? 0}</KV>
+          <div className="text-[12px] text-muted mt-2 leading-snug">{sel?.reason ?? "-"}</div>
+        </div>
+        <div>
+          <div className="text-[12px] font-medium text-muted mb-1.5">Marker motion</div>
+          <KV label="State">{motion?.active ? (motion.stationary ? <Badge tone="neutral">stationary</Badge> : <Badge tone="ok">moving / tracking</Badge>) : "-"}</KV>
+          <KV label="Method">{est ? (est.method === "2d" ? "2-D trilateration" : "A–B line") : "-"}</KV>
+          <KV label="Position spread">{num(motion?.spread_m, 2, " m")}</KV>
+          <KV label="Lag behind raw estimate">{num(est?.lag_m ?? motion?.lag_m, 2, " m")}</KV>
+          <KV label="Deadband hold">{motion?.active ? (motion.held_by_deadband ? "yes" : "no") : "-"}</KV>
+          <KV label="Speed limited">{motion?.active ? (motion.speed_limited ? "yes" : "no") : "-"}</KV>
+        </div>
+        <div className="min-w-0">
+          <div className="text-[12px] font-medium text-muted mb-1.5">Station switches (newest first)</div>
+          {sel?.switches.length ? (
+            <div className="flex flex-col gap-1.5 max-h-56 overflow-auto">
+              {sel.switches.map((w, i) => (
+                <div key={i} className="text-[12px] leading-snug border-b border-line/60 pb-1.5">
+                  <span className="font-mono text-faint">{formatTime(w.t, lang)}</span>{" "}
+                  <b>
+                    {w.from ? stationName(snap, w.from) : "-"} → {stationName(snap, w.to)}
+                  </b>
+                  <div className="text-muted">{w.reason}</div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="text-[12px] text-faint">No switches yet.</div>
+          )}
+        </div>
+      </div>
+      <div className="text-[11.5px] text-faint mt-3">
+        Filter settings are on the <a href="#/settings" className="text-brand underline">Settings</a> page.
+      </div>
+    </Card>
+  );
+}
+
 export default function Diagnostics() {
   const { t, lang } = useI18n();
   const toast = useToast();
   const [paused, setPaused] = useState(false);
   const { data, reload } = useFetch<DiagResponse>("/api/diagnostics?logs=true", paused ? undefined : 1000);
+  const { state } = useLive();
 
   const post = async (path: string, msg: string) => {
     try {
@@ -129,6 +214,7 @@ export default function Diagnostics() {
         </Card>
       )}
       <div className="flex flex-col gap-4">
+        {state?.tracking && <LocalizationCard snap={state.tracking} />}
         {(data?.ports ?? []).map((p) => {
           const st = data?.stations.find((s) => s.station_id === p.effective_station);
           const tone = p.conflict || p.state === "retrying" ? "danger" : p.state === "connected" ? "ok" : "warn";

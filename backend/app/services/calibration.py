@@ -1,7 +1,7 @@
 """Calibration wizard logic.
 
 Step 1 (reference): place the transmitter exactly 1 m from a station and
-collect >= 10 raw RSSI samples. The median becomes that station's
+collect >= 20 raw RSSI samples. The median becomes that station's
 ``rssi_at_1m`` (A in the path-loss model).
 
 Step 2 (optional, path-loss exponent): place the transmitter at a known
@@ -22,7 +22,7 @@ from typing import Any
 
 from .observations import Observation, ObservationKind
 
-MIN_SAMPLES = 10
+MIN_SAMPLES = 20  # median of at least 20 raw samples at the known distance
 NO_SAMPLE_WARNING_S = 12.0
 
 
@@ -31,7 +31,7 @@ class CalibrationSession:
     station_id: str
     mode: str
     distance_m: float = 1.0
-    target_samples: int = 15
+    target_samples: int = 20
     started_at: float = field(default_factory=time.time)
     samples: list[int] = field(default_factory=list)
     sample_times: list[float] = field(default_factory=list)
@@ -64,7 +64,7 @@ class CalibrationService:
     def __init__(self) -> None:
         self.session: CalibrationSession | None = None
 
-    def start(self, station_id: str, mode: str, distance_m: float = 1.0, target_samples: int = 15) -> CalibrationSession:
+    def start(self, station_id: str, mode: str, distance_m: float = 1.0, target_samples: int = 20) -> CalibrationSession:
         if target_samples < MIN_SAMPLES:
             raise ValueError(f"At least {MIN_SAMPLES} samples are required")
         if distance_m <= 0:

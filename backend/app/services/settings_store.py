@@ -6,7 +6,7 @@ import threading
 import time
 from typing import Any
 
-from ..config import RuntimeSettings
+from ..config import SETTINGS_UPGRADE_RESET, SETTINGS_VERSION, RuntimeSettings
 from ..database import Database
 from ..models import AppSetting
 
@@ -27,9 +27,18 @@ class SettingsStore:
             try:
                 # Unknown/removed keys are ignored; invalid values fall back to defaults.
                 data = {k: v for k, v in row.value.items() if k in RuntimeSettings.model_fields}
-                return RuntimeSettings(**data)
+                stored_version = int(data.get("settings_version", 1))
+                for version, keys in SETTINGS_UPGRADE_RESET.items():
+                    if stored_version < version:
+                        for k in keys:
+                            data.pop(k, None)  # take the new default
+                data["settings_version"] = SETTINGS_VERSION
+                settings = RuntimeSettings(**data)
             except Exception:  # noqa: BLE001
                 return RuntimeSettings()
+        if stored_version < SETTINGS_VERSION:
+            self._save(settings)
+        return settings
 
     def get(self) -> RuntimeSettings:
         return self._settings
