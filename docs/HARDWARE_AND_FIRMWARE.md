@@ -23,6 +23,17 @@ No extra hardware is needed. Place the receivers a few metres apart (4 m by defa
 
 These sketches are identical except for `STATION_NAME` and the boot banner. They run an active BLE scan (interval 100, window 95) and match the transmitter by name **or** service UUID.
 
+### Optional third receiver: the laptop's Bluetooth (Station C)
+
+No extra hardware or firmware is needed. With **Stations → Laptop Bluetooth (Station C)** switched on (hardware mode only), the backend scans with the computer's own Bluetooth adapter through the `bleak` library (`backend/app/services/ble_scanner.py`):
+
+- It uses the same matching as the ESP32 sketches: the name `AMAN_CHILD_001` or the service UUID, or the MAC set in *Settings → Accept only this transmitter MAC*. All other advertisements are ignored and not stored.
+- It mimics one ESP32 scan per 2.5 s window: it emits `SCAN_STARTED`, then one `DETECTION` with the median RSSI of the window, or `NOT_DETECTED`. RSSI values of −127 and 0 mean "not available" on Windows and are discarded.
+- Its readings are real radio measurements, so they are tagged as hardware data. The scanner never runs in simulation mode.
+- If Bluetooth is off or missing, Station C shows an error with the fix and retries every 5 s. Station A and Station B are unaffected.
+
+For a 2-D position, place the laptop off the A–B line (1.5–3 m from the middle of A–B works well). Then drag **Station C** to the same place on the map in *Edit stations* and calibrate it at 1 m like the other stations. On the development laptop (Intel Wireless Bluetooth), Windows reported the beacon about once every 1–2 s, so almost every 2.5 s window contained a reading.
+
 ## Serial protocol (as implemented by the original firmware)
 
 Settings: 115200 baud, 8N1, lines end in `\r\n`.

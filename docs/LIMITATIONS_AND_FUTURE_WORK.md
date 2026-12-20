@@ -4,7 +4,7 @@
 
 ### Localization
 
-- **One dimension only.** With two receivers, AMAN estimates the position along the A–B line and which station is nearer. Perpendicular position, height and anything outside the stations' coverage cannot be determined.
+- **1-D with two receivers, rough 2-D with three.** With A and B only, AMAN estimates the position along the A–B line and which station is nearer. With a third receiver (Station C, for example the laptop's Bluetooth), it estimates a 2-D position by trilateration. That position is only as good as the RSSI, and the laptop must stay where Station C is drawn on the map. Height, and anything outside the receivers' coverage, cannot be determined.
 - **RSSI is noisy and environment-dependent.** Human bodies (2.4 GHz is strongly absorbed by water), multipath, antenna orientation, the board's own variation and Wi-Fi interference can each shift RSSI by several dB. The log-distance model is an approximation, and distances can be off by tens of percent even after calibration.
 - **Uncalibrated defaults.** A = −59 dBm and n = 2.5 are generic values until each station is calibrated in the actual room.
 - **Update rate.** The original firmware scans for 2 s and then waits 0.5 s, giving about 0.4 samples per second per station. Movement shows up after a few seconds, and fast movement is smoothed out.

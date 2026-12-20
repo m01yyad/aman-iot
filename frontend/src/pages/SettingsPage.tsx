@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Bell, Cpu, Database, Palette, RotateCcw, Save, Sigma, Timer } from "lucide-react";
+import { Bell, Bluetooth, Cpu, Database, Palette, RotateCcw, Save, Sigma, Timer } from "lucide-react";
 import { useI18n } from "../i18n";
 import { useLive } from "../hooks/useLive";
 import { usePrefs } from "../hooks/usePrefs";
@@ -24,6 +24,7 @@ type Num = keyof Pick<
   | "baud_rate"
   | "alert_cooldown_s"
   | "retention_days"
+  | "laptop_scan_window_s"
 >;
 
 export default function SettingsPage() {
@@ -140,6 +141,19 @@ export default function SettingsPage() {
           <div className="flex flex-col gap-2.5 mt-3">
             <Toggle checked={draft.identify_on_connect} onChange={(v) => setDraft({ ...draft, identify_on_connect: v })} label="Restart board on connect to read its boot banner (station identification)" />
             <Toggle checked={draft.auto_connect_saved_ports} onChange={(v) => setDraft({ ...draft, auto_connect_saved_ports: v })} label="Reconnect previously selected ports when AMAN starts" />
+          </div>
+        </Card>
+
+        <Card title={t("laptop.title")} icon={Bluetooth}>
+          <div className="grid grid-cols-2 gap-3">
+            {num("laptop_scan_window_s", t("settings.laptopWindow"), "One reading per window, like an ESP32 scan", "0.5", 1, 10)}
+            <Field label={t("settings.childBleName")} hint={`Matched by name or service UUID · default ${d.child_ble_name}`}>
+              <Input value={draft.child_ble_name} onChange={(e) => setDraft({ ...draft, child_ble_name: e.target.value })} />
+            </Field>
+          </div>
+          <div className="flex flex-col gap-2.5 mt-3">
+            <Toggle checked={draft.laptop_scanner_enabled} onChange={(v) => setDraft({ ...draft, laptop_scanner_enabled: v })} label={t("laptop.enable")} />
+            <Toggle checked={draft.enable_2d} onChange={(v) => setDraft({ ...draft, enable_2d: v })} label={t("settings.enable2d")} />
           </div>
         </Card>
 

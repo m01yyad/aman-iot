@@ -36,7 +36,9 @@ export function useZoneLabel() {
     const names = Object.fromEntries((snap?.stations ?? []).map((s) => [s.station_id, s.name]));
     const a = names[snap?.pair?.[0] ?? "Station_A"] ?? "Station A";
     const b = names[snap?.pair?.[1] ?? "Station_B"] ?? "Station B";
-    return t(`zone.${zone ?? "unknown"}` as never, { a, b });
+    const c = names[snap?.zone_stations?.c ?? "Station_C"] ?? "Station C";
+    if (zone === "overlap" && snap?.localization === "2d") return t("zone.overlap2d");
+    return t(`zone.${zone ?? "unknown"}` as never, { a, b, c });
   };
 }
 
@@ -100,6 +102,8 @@ export function ChildPanel({ compact }: { compact?: boolean }) {
   const snap = state?.tracking;
   if (!snap) return <Card title={t("panel.child")}>{t("common.loading")}</Card>;
   const pair = snap.pair.map((id) => snap.stations.find((s) => s.station_id === id)).filter(Boolean) as StationView[];
+  // Receivers shown in the panel: A and B, plus any extra station in use (e.g. laptop Bluetooth as Station C).
+  const shown = snap.stations.filter((s) => s.is_pair_member || s.in_use);
   const nearest = snap.stations.find((s) => s.station_id === snap.nearest_station);
   const est = snap.estimate;
   const report = state?.active_reports[0];
@@ -114,7 +118,7 @@ export function ChildPanel({ compact }: { compact?: boolean }) {
           <span className={cx("font-semibold text-[14px]", textTone(tone))}>{t(`status.${snap.status}` as never)}</span>
           <span className="ms-auto text-[11.5px] text-muted font-mono">{snap.child_id}</span>
         </div>
-        <div className="text-[12px] text-muted mt-1 leading-snug">{t(`status.desc.${snap.status}` as never)}</div>
+        <div className="text-[12px] text-muted mt-1 leading-snug">{t(snap.localization === "2d" ? "status.desc.tracking2d" : (`status.desc.${snap.status}` as never))}</div>
       </div>
 
       <KV label={t("panel.nearest")}>
@@ -138,7 +142,7 @@ export function ChildPanel({ compact }: { compact?: boolean }) {
           "-"
         )}
       </KV>
-      {pair.map((s) => (
+      {shown.map((s) => (
         <KV
           key={s.station_id}
           label={
@@ -161,7 +165,7 @@ export function ChildPanel({ compact }: { compact?: boolean }) {
       <KV label={t("panel.distances")}>
         {pair.length === 2 ? (
           <span>
-            {pair.map((s, i) => (
+            {shown.map((s, i) => (
               <span key={s.station_id}>
                 {i > 0 && <span className="text-faint"> · </span>}
                 {s.name.replace("Station ", "")}: {s.freshness === "fresh" ? `≈${meters(s.distance_m, 1)}` : "-"}
@@ -173,9 +177,20 @@ export function ChildPanel({ compact }: { compact?: boolean }) {
         )}
       </KV>
       {!compact && (
-        <KV label={t("panel.position")}>
-          {est ? `${meters(est.distance_from_a_m)} ${t("panel.fromA", { a: pair[0]?.name ?? "A" })} (±${meters(est.sigma_along_m, 1)})` : "-"}
-        </KV>
+        est?.method === "2d" ? (
+          <KV label={t("panel.position2d")}>
+            {t("panel.pos2dValue", {
+              d: meters(est.distance_from_a_2d_m),
+              a: pair[0]?.name ?? "A",
+              s: meters(est.sigma_xy_m, 1),
+              n: est.stations_used?.length ?? 3,
+            })}
+          </KV>
+        ) : (
+          <KV label={t("panel.position")}>
+            {est ? `${meters(est.distance_from_a_m)} ${t("panel.fromA", { a: pair[0]?.name ?? "A" })} (±${meters(est.sigma_along_m, 1)})` : "-"}
+          </KV>
+        )
       )}
       <KV label={t("panel.quality")}>
         <span title={snap.quality_reasons.join("\n")}>

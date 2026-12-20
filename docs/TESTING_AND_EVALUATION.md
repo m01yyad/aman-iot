@@ -4,7 +4,7 @@
 
 Run `dev.bat test`, or `cd backend && python -m pytest` followed by `cd frontend && npm run typecheck`.
 
-**88 backend tests.** All of them run **without hardware.** Serial ports are replaced by an in-memory `FakeSerial`, and one test replays a **real capture** from the Station A board (`tests/fixtures/station_a_boot_capture.log`).
+**102 backend tests.** All of them run **without hardware.** Serial ports are replaced by an in-memory `FakeSerial`, and one test replays a **real capture** from the Station A board (`tests/fixtures/station_a_boot_capture.log`).
 
 | File | Tests | Covers |
 | --- | --- | --- |
@@ -12,6 +12,7 @@ Run `dev.bat test`, or `cd backend && python -m pytest` followed by `cd frontend
 | `test_serial_manager.py` | 14 | Two ports read concurrently, identification from boot banner, duplicate station assignment prevented, selection validation, expected vs. identified station, port in use (readable error + retry), unplugging, silent port is not operational, ports released on stop, reset pulse, error classification, de-duplication within a scan |
 | `test_localization.py` | 15 | EMA formula, noise smoothing, outlier hold/confirm, median, path-loss distance, relative position direction, division-by-zero guard, projection, zone thresholds, repeated evidence, hysteresis, quality levels |
 | `test_tracking_engine.py` | 12 | Estimate toward the stronger station, central estimate for similar signals, single station gives coverage only, missing reading ≠ zero, stale → lost with last known position kept, searching, disconnected station excluded, all receivers offline gives system fault (not "missing child"), no receivers, trail contains only real estimates, event transitions |
+| `test_localization_2d.py` | 14 | Trilateration from exact distances, inconsistent circles stay bounded with a larger σ, collinear or too few receivers give no 2-D fix, 3-receiver 2-D estimate off the A–B line, *near Station C* zone, fallback to the line when C is stale, only C fresh gives C coverage, an offline C is not counted, 2-D can be disabled, laptop scanner child matching, one median detection per scan window, scanner thread and link state, Bluetooth-off error |
 | `test_api_integration.py` | 15 | Seed data, hardware mode by default, **serial → parser → engine → API end-to-end**, missing port error, duplicate port selection rejected, WebSocket initial state and live updates, **simulation and hardware data never mix**, simulation controls, missing-report alert only once + manual-only recovery, calibration workflow, settings validation, map and station persistence, children CRUD constraints, clearing history requires confirmation, evaluation with simulated ground truth |
 
 Simulated tests and hardware tests are kept apart. Everything above is a software test. The end-to-end API test uses `FakeSerial` to feed byte streams in the real firmware format; this is **not** a hardware test.
@@ -25,7 +26,9 @@ Simulated tests and hardware tests are kept apart. Everything above is a softwar
 | Live detections from the real transmitter to the dashboard | ✅ Verified (Station A only) | RSSI about −30 to −33 dBm with the transmitter very close to Station A. Status correctly showed *partial / single-station coverage* |
 | "Port in use" handling | ✅ Verified | COM5 was held by the Arduino IDE. AMAN showed the readable message and kept retrying |
 | Stuck fast-scan loop and recovery by reset | ✅ Observed | About 2,000 `Scanning` lines in a few seconds, fixed by the RTS reset |
-| Station B, and both stations at the same time | ⏳ **Not yet verified** | Needs COM5 to be released (close the Arduino IDE) |
+| Station B, and both stations at the same time | ✅ Verified | COM5 identified as Station_B and COM6 as Station_A from their boot banners, both receiving detections at the same time (about 21 each in the operator's session) |
+| Laptop Bluetooth as Station C | ✅ Verified (alone) | Intel Wireless Bluetooth saw `AMAN_CHILD_001` (d4:e9:f4:b4:d8:96) at about −44 to −57 dBm. Every 2.5 s window had a reading (9 of 9). Status correctly showed *Station C coverage* |
+| 2-D position with A, B and C running together | ⏳ **Not yet verified** | Checked in simulation only: about 0.5 m error at one test point. Needs a run with both boards and the laptop scanner together |
 | Localization accuracy, zone accuracy, latency | ⏳ **Not measured** | Follow the procedure below |
 | Unplugging and replugging a board | ⏳ Not verified on hardware | Covered by software tests using the real Windows error text |
 | v2 firmware | ⏳ Compiled only | Not uploaded |
@@ -66,7 +69,7 @@ Repeat each trial at least 5 times and report the mean, minimum and maximum, whi
 ### 3.4 What to report
 
 - The real measured values only, with environment details, sample counts and whether calibration was used.
-- The limitations: two receivers, 1-D estimate, RSSI variability. No accuracy figures are included in this repository, because none have been measured yet.
+- The limitations: 1-D with two receivers, a rough 2-D estimate with three, RSSI variability. No accuracy figures are included in this repository, because none have been measured yet.
 
 ## 4. Manual acceptance checklist
 

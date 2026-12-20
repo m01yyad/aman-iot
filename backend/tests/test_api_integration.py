@@ -49,7 +49,8 @@ def state(c: TestClient) -> dict:
 def test_health_and_seed_data(client):
     assert client.get("/api/health").json()["status"] == "ok"
     stations = client.get("/api/stations").json()
-    assert [s["id"] for s in stations] == ["Station_A", "Station_B"]
+    # A and B from the seed; Station C (laptop Bluetooth / third receiver) is registered on startup
+    assert [s["id"] for s in stations] == ["Station_A", "Station_B", "Station_C"]
     assert all(not s["calibrated"] and s["rssi_at_1m"] == -59.0 and s["path_loss_exponent"] == 2.5 for s in stations)
     children = client.get("/api/children").json()
     assert children and "fictional" in children[0]["display_name"].lower()
@@ -70,7 +71,9 @@ def test_serial_to_localization_end_to_end(client, fakes):
     assert wait_until(lambda: state(client)["status"] == "tracking", timeout=6)
     s = state(client)
     assert s["estimate"]["rel"] < 0.4
-    assert {st["station_id"]: st["port"] for st in s["stations"]} == {"Station_A": "COM6", "Station_B": "COM5"}
+    assert {st["station_id"]: st["port"] for st in s["stations"] if st["in_use"]} == {"Station_A": "COM6", "Station_B": "COM5"}
+    assert s["total_receivers"] == 2  # Station C is not counted while its scanner is off
+    assert s["estimate"]["method"] == "line"
     # selection persisted
     saved = client.get("/api/settings").json()["settings"]["selected_ports"]
     assert {p["port"] for p in saved} == {"COM5", "COM6"}

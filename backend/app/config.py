@@ -105,6 +105,12 @@ class RuntimeSettings(BaseModel):
     selected_ports: list[PortSelectionModel] = Field(default_factory=list)
     target_mac: str | None = Field(default=None, description="Optional: only accept this transmitter MAC")
 
+    # Laptop Bluetooth as an extra receiver (Station C) and 2-D localization
+    laptop_scanner_enabled: bool = False
+    laptop_scan_window_s: float = Field(2.5, ge=1.0, le=10.0)
+    child_ble_name: str = Field("AMAN_CHILD_001", min_length=1, max_length=40)
+    enable_2d: bool = True
+
     # Alerts & data
     alert_cooldown_s: float = Field(120.0, ge=0.0, le=3600.0)
     retention_days: int = Field(30, ge=1, le=3650)

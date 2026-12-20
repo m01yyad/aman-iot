@@ -38,7 +38,7 @@ def true_zone(true_distance_m: float, physical_distance_m: float, near_fraction:
 
 
 def normalize_zone(zone: str | None) -> str:
-    return {"coverage_a": "near_a", "coverage_b": "near_b"}.get(zone or "unknown", zone or "unknown")
+    return {"coverage_a": "near_a", "coverage_b": "near_b", "coverage_c": "near_c"}.get(zone or "unknown", zone or "unknown")
 
 
 def compute_metrics(samples: list[dict[str, Any]]) -> dict[str, Any]:

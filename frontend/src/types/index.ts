@@ -11,7 +11,7 @@ export type TrackingStatus =
   | "stale"
   | "signal_lost";
 
-export type Zone = "near_a" | "near_b" | "overlap" | "coverage_a" | "coverage_b" | "unknown";
+export type Zone = "near_a" | "near_b" | "near_c" | "overlap" | "coverage_a" | "coverage_b" | "coverage_c" | "unknown";
 export type Quality = "good" | "moderate" | "low" | "unavailable";
 export type Freshness = "fresh" | "stale" | "lost" | "none";
 export type LinkState = "offline" | "connecting" | "online" | "silent" | "error";
@@ -41,6 +41,9 @@ export interface StationView {
   calibrated: boolean;
   coverage_radius_m: number;
   is_pair_member: boolean;
+  /** A and B always; an extra station (e.g. laptop Bluetooth) only while it has a live link. */
+  in_use: boolean;
+  zone_letter: "a" | "b" | "c" | null;
 }
 
 export interface EstimateView {
@@ -56,6 +59,13 @@ export interface EstimateView {
   rssi_diff_db: number | null;
   zone: Zone;
   coverage_only: boolean;
+  /** "2d" = trilateration from 3+ receivers; "line" = relative position on the A-B line. */
+  method: "line" | "2d";
+  sigma_xy_m: number | null;
+  sigma_xy_units: number | null;
+  distance_from_a_2d_m: number | null;
+  residual_m: number | null;
+  stations_used: string[] | null;
 }
 
 export interface TrackingSnapshot {
@@ -76,6 +86,9 @@ export interface TrackingSnapshot {
   seconds_since_seen: number | null;
   trail: { t: number; rel: number; x: number; y: number }[];
   pair: string[];
+  zone_stations: { a?: string; b?: string; c?: string };
+  localization: "line" | "2d" | null;
+  can_locate_2d: boolean;
   physical_distance_m: number;
   operational_receivers: number;
   total_receivers: number;
@@ -111,6 +124,20 @@ export interface PortDiagnostics {
   hints: Hint[];
   raw_log?: { t: number; line: string }[];
   parsed_log?: { t: number; kind: string; station: string | null; rssi: number | null; mac: string | null; reason: string | null }[];
+}
+
+export interface LaptopScannerStatus {
+  station_id: string;
+  running: boolean;
+  state: LinkState;
+  message: string;
+  window_s: number;
+  windows: number;
+  detections: number;
+  advertisements: number;
+  last_rssi: number | null;
+  last_detection: number | null;
+  last_address: string | null;
 }
 
 export interface ActiveReport {
@@ -156,7 +183,7 @@ export interface StateMessage {
   mode: Mode;
   server_time: number;
   tracking: TrackingSnapshot;
-  receivers: { has_receivers: boolean; ports: PortDiagnostics[] };
+  receivers: { has_receivers: boolean; ports: PortDiagnostics[]; laptop_scanner?: LaptopScannerStatus | null };
   active_reports: ActiveReport[];
   calibration: CalibrationStatus | null;
   evaluation: { collection: EvalCollection | null; trial: LatencyTrial | null };
@@ -307,6 +334,10 @@ export interface RuntimeSettings {
   auto_connect_saved_ports: boolean;
   selected_ports: { port: string; expected_station: string | null }[];
   target_mac: string | null;
+  laptop_scanner_enabled: boolean;
+  laptop_scan_window_s: number;
+  child_ble_name: string;
+  enable_2d: boolean;
   alert_cooldown_s: number;
   retention_days: number;
   persist_measurements: boolean;

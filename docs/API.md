@@ -65,6 +65,8 @@ The base URL is `http://127.0.0.1:8000`. All endpoints return JSON. Errors use t
 | PUT | `/api/settings` | Partial update, validated (422 with the reason). Mode and ports are changed through their own endpoints |
 | POST | `/api/settings/reset` | Restore defaults, keeping mode and ports |
 
+Settings for the third receiver: `laptop_scanner_enabled` (start or stop the laptop Bluetooth receiver, Station C; hardware mode only), `laptop_scan_window_s` (1–10 s, default 2.5), `child_ble_name` (default `AMAN_CHILD_001`) and `enable_2d` (default true). The `state` message carries `receivers.laptop_scanner`. Its tracking snapshot also carries `localization` (`"2d"`, `"line"` or null), `zone_stations`, `can_locate_2d`, a per-station `in_use`, and, in 2-D, `estimate.method = "2d"` with `x`, `y`, `sigma_xy_m` and `stations_used`.
+
 ## Simulation (409 unless in simulation mode)
 
 | Method | Path | Body |

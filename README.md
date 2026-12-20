@@ -1,13 +1,13 @@
 # AMAN (أمان): Smart Child Localization and Recovery System Using BLE
 
-AMAN is an academic IoT prototype that helps security staff find a child who has a small BLE transmitter. Two ESP32 receiver stations scan for the transmitter and print what they see over USB serial. A local Python server reads both stations at once, filters the RSSI values, estimates where the child is along the line between the stations, and shows the result live on a 2D map in the browser.
+AMAN is an academic IoT prototype that helps security staff find a child who has a small BLE transmitter. Two ESP32 receiver stations scan for the transmitter and print what they see over USB serial. A local Python server reads both stations at once, filters the RSSI values, estimates where the child is along the line between the stations, and shows the result live on a 2D map in the browser. The laptop's own Bluetooth can join as an optional third receiver (Station C), which turns the estimate into a rough 2-D position by trilateration.
 
-> **Prototype notice.** The floor plan is a conceptual layout inspired by Al-Masjid An-Nabawi. It is not an architectural plan. Positions are RSSI-based estimates along the line between two receivers, not true 2D localization. All child records are fictional demo data.
+> **Prototype notice.** The floor plan is a conceptual layout inspired by Al-Masjid An-Nabawi. It is not an architectural plan. Positions are RSSI-based estimates: along the line between two receivers, or a rough 2-D position (typically 1–2 m off indoors) when the third receiver is on. All child records are fictional demo data.
 
 | Item | Details |
 | --- | --- |
 | Course | CS487 Internet of Things, University of Prince Mugrin |
-| Hardware | 3 × ESP32 DevKit V1 (1 transmitter, 2 receivers), USB cables, power bank |
+| Hardware | 3 × ESP32 DevKit V1 (1 transmitter, 2 receivers), USB cables, power bank. Optional: the laptop's built-in Bluetooth as a third receiver |
 | Software | Python 3.11+ (FastAPI, PySerial, SQLAlchemy/SQLite, WebSockets) and React + TypeScript + Vite + Tailwind |
 | Runs | Fully offline on one Windows laptop at `http://127.0.0.1:8000`. No cloud, no accounts, no paid APIs, no telemetry |
 
@@ -21,6 +21,7 @@ AMAN is an academic IoT prototype that helps security staff find a child who has
 4. Double-click **`start.bat`**. The dashboard opens in your browser.
 5. Go to **Stations → Serial ports**, tick the two receiver COM ports and press **Connect selected**. AMAN restarts each board once to read its boot banner (`AMAN - Station A Starting`) and identifies Station A and Station B automatically.
 6. Power the child transmitter from the power bank. Live RSSI appears within a few seconds.
+7. Optional, for 2-D: on the same page, switch on **Laptop Bluetooth (Station C)**. Place the laptop off the A–B line, then drag Station C to the same spot on the map in **Edit stations**.
 
 To try AMAN without the hardware, switch the header toggle to **Simulation**. A persistent blue banner shows that the data is synthetic. Simulated data is stored separately from real data and never mixed with it.
 
@@ -44,6 +45,7 @@ To try AMAN without the hardware, switch the header toggle to **Simulation**. A 
   - Distance: log-distance path-loss model, d = 10^((A − RSSI)/(10n)).
   - Position: relative position rel = dA/(dA + dB) along A–B.
   - Zones: a 6 dB rule with hysteresis and repeated evidence.
+  - 2-D (optional): with a third receiver off the A–B line, weighted least-squares trilateration with an uncertainty circle. The estimate falls back to the A–B line when the third receiver is stale. See [docs/LOCALIZATION.md](docs/LOCALIZATION.md#3b-2-d-position-with-a-third-receiver-station-c).
 - **Honest status handling.**
   - Status: searching, partial (one receiver offline), stale, signal lost, or system fault (no receivers).
   - The last known position is kept.
@@ -98,4 +100,4 @@ dev.bat             Developer mode (hot reload) / `dev.bat test`
 
 ## Verification status
 
-The automated tests (87 backend tests and the frontend type-check) cover the parser, serial manager, localization, tracking engine and API in software. On real hardware, the full serial path was verified with **Station A only**: COM port to parser to tracking to dashboard. Station B was not tested because its port was held by the Arduino IDE. Dual-station localization accuracy and latency have **not** been measured yet. The procedure is in [docs/TESTING_AND_EVALUATION.md](docs/TESTING_AND_EVALUATION.md), and no experimental results are claimed here.
+The automated tests (102 backend tests and the frontend type-check) cover the parser, serial manager, localization (1-D and 2-D), the laptop Bluetooth receiver, the tracking engine and the API in software. On real hardware, **both stations ran at the same time** and each was identified from its boot banner (COM5 = Station B, COM6 = Station A). The **laptop Bluetooth receiver** was verified on its own: it saw the real beacon in every scan window. A 2-D run with all three receivers together, localization accuracy and latency have **not** been measured yet. The procedure is in [docs/TESTING_AND_EVALUATION.md](docs/TESTING_AND_EVALUATION.md), and no experimental results are claimed here.

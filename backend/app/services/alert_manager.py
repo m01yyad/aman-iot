@@ -31,6 +31,8 @@ ZONE_TEXT = {
     "overlap": "between {a} and {b} (overlapping coverage)",
     "coverage_a": "within {a} coverage (only {a} detects)",
     "coverage_b": "within {b} coverage (only {b} detects)",
+    "near_c": "near {c}",
+    "coverage_c": "within {c} coverage (only {c} detects)",
     "unknown": "unknown location",
 }
 EPISODE_ENDING = {"signal_lost", "no_receivers", "system_fault", "searching"}
@@ -41,7 +43,11 @@ def zone_text(zone: str | None, snap: dict[str, Any]) -> str:
     pair = snap.get("pair") or ["Station_A", "Station_B"]
     a = names.get(pair[0], pair[0]) if pair else "Station A"
     b = names.get(pair[1], pair[1]) if len(pair) > 1 else "Station B"
-    return ZONE_TEXT.get(zone or "unknown", "unknown location").format(a=a, b=b)
+    c_id = (snap.get("zone_stations") or {}).get("c")
+    c = names.get(c_id, c_id) if c_id else "Station C"
+    if zone == "overlap" and snap.get("localization") == "2d":
+        return "between the stations (overlapping coverage)"
+    return ZONE_TEXT.get(zone or "unknown", "unknown location").format(a=a, b=b, c=c)
 
 
 @dataclass

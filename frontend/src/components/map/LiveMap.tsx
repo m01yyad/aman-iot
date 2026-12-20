@@ -25,7 +25,7 @@ import type { EstimateView, SimulationState, StationView, TrackingSnapshot } fro
 import { Badge, Button, IconButton, Input, Toggle, cx, statusTone } from "../ui";
 import { useToast } from "../Toast";
 
-const STATION_COLORS = ["var(--brand)", "var(--gold)", "var(--info)", "#a78bfa"];
+const STATION_COLORS = ["var(--brand)", "var(--gold)", "#a78bfa", "var(--info)"];
 
 export function stationColor(stations: { station_id: string }[], id: string): string {
   const i = stations.findIndex((s) => s.station_id === id);
@@ -181,10 +181,13 @@ export function LiveMap({
   const upm = span / Math.max(D, 0.1); // map units per meter
   const angle = A && B ? (Math.atan2(B.map_y - A.map_y, B.map_x - A.map_x) * 180) / Math.PI : 0;
 
-  // Estimate position recomputed from (possibly edited) station positions.
+  // Estimate position: 2-D estimates come from the backend in map units; line
+  // estimates are recomputed from (possibly edited) station positions.
   const project = useCallback(
     (e: EstimateView | null) => {
-      if (!e || !A || !B) return null;
+      if (!e) return null;
+      if (e.method === "2d" && e.x != null && e.y != null) return { x: e.x, y: e.y };
+      if (!A || !B) return null;
       return { x: A.map_x + e.rel * (B.map_x - A.map_x), y: A.map_y + e.rel * (B.map_y - A.map_y) };
     },
     [A, B],
@@ -359,8 +362,17 @@ export function LiveMap({
 
   const sigmaAlong = estimate?.sigma_along_m != null ? Math.max(estimate.sigma_along_m * upm, 14) : 0;
   const crossBand = Math.max(span * 0.16, 36);
+  const is2d = estimate?.method === "2d";
+  const sigma2d = is2d && estimate?.sigma_xy_m != null ? Math.max(estimate.sigma_xy_m * upm, 14) : 0;
+  const shownStations = stations.filter((s) => s.in_use !== false || editing);
+  const triangle = shownStations.length >= 3 && snapshot?.can_locate_2d ? shownStations : [];
 
-  const trail = layers.trail && snapshot ? snapshot.trail.map((p) => project({ rel: p.rel } as EstimateView)!).filter(Boolean) : [];
+  // Backend positions are authoritative; while stations are being dragged, line points follow the draft.
+  const editingDraft = Object.keys(draft).length > 0;
+  const trail =
+    layers.trail && snapshot
+      ? snapshot.trail.map((p) => (editingDraft ? project({ rel: p.rel } as EstimateView) : { x: p.x, y: p.y })).filter((p): p is { x: number; y: number } => !!p)
+      : [];
 
   const layerDefs: { key: keyof MapLayers; label: string }[] = [
     { key: "signals", label: t("map.signals") },
@@ -423,9 +435,23 @@ export function LiveMap({
             </g>
           )}
 
+          {/* 2-D layout: triangle between the receivers */}
+          {triangle.length >= 3 && (
+            <polygon
+              points={triangle.map((s) => `${s.map_x},${s.map_y}`).join(" ")}
+              fill="var(--brand)"
+              fillOpacity={is2d ? 0.035 : 0.015}
+              stroke="var(--map-pattern)"
+              strokeOpacity={0.5}
+              strokeWidth={1.2}
+              strokeDasharray="2 6"
+              pointerEvents="none"
+            />
+          )}
+
           {/* Coverage visualisation */}
           {layers.coverage &&
-            stations.map((s) => (
+            shownStations.map((s) => (
               <circle
                 key={`cov-${s.station_id}`}
                 cx={s.map_x}
@@ -471,10 +497,15 @@ export function LiveMap({
           )}
 
           {/* Signal waves */}
-          {layers.signals && stations.map((s) => <SignalWaves key={`w-${s.station_id}`} s={s} color={stationColor(stations, s.station_id)} active={s.freshness === "fresh"} />)}
+          {layers.signals && shownStations.map((s) => <SignalWaves key={`w-${s.station_id}`} s={s} color={stationColor(stations, s.station_id)} active={s.freshness === "fresh"} />)}
 
           {/* Uncertainty: along-axis from RSSI variance; cross-axis band is unknown with 2 receivers */}
-          {layers.uncertainty && showChild && childPt && (
+          {layers.uncertainty && showChild && childPt && is2d && (
+            <g transform={`translate(${childPt.x} ${childPt.y})`} pointerEvents="none">
+              <circle r={sigma2d} fill="var(--brand)" fillOpacity={0.08} stroke="var(--brand)" strokeOpacity={0.5} strokeDasharray="5 5" />
+            </g>
+          )}
+          {layers.uncertainty && showChild && childPt && !is2d && (
             <g transform={`translate(${childPt.x} ${childPt.y}) rotate(${angle})`} pointerEvents="none">
               <ellipse rx={sigmaAlong} ry={crossBand} fill="var(--brand)" fillOpacity={0.07} stroke="var(--brand)" strokeOpacity={0.45} strokeDasharray="5 5" />
               <line x1={-sigmaAlong} x2={sigmaAlong} stroke="var(--brand)" strokeOpacity={0.6} strokeWidth={1.5} />
@@ -498,7 +529,7 @@ export function LiveMap({
             showChild &&
             childPt &&
             stations
-              .filter((s) => s.is_pair_member && s.online && s.freshness === "fresh")
+              .filter((s) => s.online && s.freshness === "fresh" && (is2d ? !!estimate?.stations_used?.includes(s.station_id) : s.is_pair_member))
               .map((s) => {
                 const strength = rssiStrength(s.smoothed_rssi);
                 const color = stationColor(stations, s.station_id);
@@ -544,7 +575,7 @@ export function LiveMap({
           )}
 
           {/* Stations */}
-          {stations.map((s) => (
+          {shownStations.map((s) => (
             <StationMarker
               key={s.station_id}
               s={s}
@@ -597,7 +628,12 @@ export function LiveMap({
             {status ? t(`status.${status}` as never) : t("common.loading")}
           </Badge>
           {mode === "simulation" && <Badge tone="info">{t("mode.simulation.short")}</Badge>}
-          {estimate && (
+          {estimate && is2d && (
+            <Badge tone="ok" className="tabular">
+              {t("map.badge2d", { s: `${(estimate.sigma_xy_m ?? 0).toFixed(1)} m` })}
+            </Badge>
+          )}
+          {estimate && !is2d && (
             <Badge tone="neutral" className="tabular">
               {`${estimate.distance_from_a_m.toFixed(2)} m ${t("panel.fromA", { a: A?.name ?? "A" })}`}
             </Badge>
@@ -655,8 +691,12 @@ export function LiveMap({
         <div className="flex flex-col gap-1 max-w-[70%]">
           <div className="text-[11px] text-muted bg-surface/85 backdrop-blur border border-line rounded px-2 py-1 leading-snug pointer-events-auto">
             <Crosshair size={11} className="inline -mt-0.5 me-1" />
-            {t("map.limit")}
-            {layers.uncertainty && showChild && <span className="text-faint"> · {t("map.uncertaintyNote")}</span>}
+            {is2d
+              ? t("map.limit2d", { n: estimate?.stations_used?.length ?? 3 })
+              : snapshot?.can_locate_2d && status === "tracking"
+                ? t("map.limit2dWaiting")
+                : t("map.limit")}
+            {layers.uncertainty && showChild && !is2d && <span className="text-faint"> · {t("map.uncertaintyNote")}</span>}
           </div>
           <div className="text-[10.5px] text-faint px-1">{t("map.conceptual")}</div>
         </div>

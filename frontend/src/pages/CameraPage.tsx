@@ -112,7 +112,9 @@ export default function CameraPage() {
   const childNearCam =
     snap?.detected &&
     camStationIdx >= 0 &&
-    ((camStationIdx === 0 && (snap.zone === "near_a" || snap.zone === "coverage_a")) || (camStationIdx === 1 && (snap.zone === "near_b" || snap.zone === "coverage_b")));
+    ((camStationIdx === 0 && (snap.zone === "near_a" || snap.zone === "coverage_a")) ||
+      (camStationIdx === 1 && (snap.zone === "near_b" || snap.zone === "coverage_b")) ||
+      (camStationIdx === 2 && (snap.zone === "near_c" || snap.zone === "coverage_c")));
 
   return (
     <div className="p-4 xl:p-5 max-w-[1400px]">

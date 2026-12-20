@@ -42,6 +42,21 @@ rel = dA / (dA + dB),  where rel = 0 is at Station A and rel = 1 is at Station B
 
 Using the ratio rather than the absolute distances cancels part of the common error. For example, if both stations are affected equally by the body blocking the signal, the ratio barely changes. It does not cancel errors that differ between the stations.
 
+## 3b. 2-D position with a third receiver (Station C)
+
+Two distance circles cross at two mirror-image points, so two receivers cannot give a 2-D position. A third receiver placed **off** the A–B line removes that ambiguity. AMAN supports one as **Station C**. It can be the laptop's own Bluetooth adapter (see [HARDWARE_AND_FIRMWARE.md](HARDWARE_AND_FIRMWARE.md)) or any extra station that reports in the same format.
+
+When A, B and at least one more receiver are all fresh, and their map positions are not on one line (offset ≥ 0.3 m), the engine computes:
+
+1. **Scale.** Metres per map unit = D / |AB| on the map, so Station C must be dragged to its real place in **Edit stations**.
+2. **Distances.** dᵢ from each receiver's smoothed RSSI and its own A and n. Each receiver is calibrated separately, which matters because the laptop's radio reads different RSSI values from an ESP32.
+3. **Weighted least squares.** The position p minimises Σ ((|p − sᵢ| − dᵢ) / σᵢ)², where σᵢ comes from the distance-error formula in section 2. The solver is Gauss–Newton, starting from the 1/d²-weighted centroid, with light damping and at most 2 m per step.
+4. **Uncertainty.** The radius σ = √((Cxx + Cyy)/2), from the covariance C = (JᵀWJ)⁻¹. It is enlarged by √(χ²/(n−2)) when the circles disagree more than their σ explains, and clamped to 0.2–5 m. The map draws it as a circle.
+5. **Bounds.** The result is clamped to the receivers' bounding box plus max(1 m, 25 % of its size), so one bad reading cannot send the marker across the map.
+6. **Zone.** In 2-D the zone is *near X* when the estimate is at most 0.6× as far from receiver X as from the next nearest one (0.7× to stay near X, as hysteresis). Otherwise it is *between stations*. The same repeated-evidence rule as section 4 applies.
+
+If the third receiver goes stale, the estimate falls back to the A–B line automatically, and the quality reasons say so. The 1-D values (rel, distance from A) are still computed in 2-D mode, so the evaluation tools keep working. 2-D can be switched off in **Settings**.
+
 ## 4. Zones
 
 The zone is decided by the difference in smoothed RSSI, Δ = RSSI_A − RSSI_B (in dB), not by the distances:
@@ -53,6 +68,7 @@ The zone is decided by the difference in smoothed RSSI, Δ = RSSI_A − RSSI_B (
 | otherwise | Between stations (overlap) |
 | only A detects (fresh) | Station A coverage (no position) |
 | only B detects (fresh) | Station B coverage (no position) |
+| A and B not both fresh, but some receiver is | Coverage of the closest fresh receiver (A, B or C) |
 
 Two mechanisms stop the zone from flickering:
 
@@ -105,6 +121,6 @@ Results are stored in `calibration_records` and applied to the station, which is
 
 ## 8. What this method cannot do
 
-- No 2D position: only distance along A–B and nearness to a station.
+- With two receivers there is no 2-D position, only distance along A–B and nearness to a station. A third receiver gives a 2-D estimate (section 3b), but with three receivers a few metres apart it is still only as good as the RSSI, typically 1–2 m off indoors.
 - Accuracy depends heavily on the environment. People's bodies absorb 2.4 GHz signals strongly, so crowds change the readings.
 - Two receivers cannot cover a building. A real deployment would need many receivers and a different method, such as fingerprinting or trilateration with three or more anchors. See [LIMITATIONS_AND_FUTURE_WORK.md](LIMITATIONS_AND_FUTURE_WORK.md).

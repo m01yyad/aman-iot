@@ -1,4 +1,4 @@
-"""RSSI signal processing and constrained 1-D relative localization.
+"""RSSI signal processing, 1-D relative localization and 2-D trilateration.
 
 All functions here are pure (no I/O, no clock) so they can be unit-tested
 without ESP32 hardware.
@@ -8,7 +8,9 @@ receivers, RSSI cannot determine an arbitrary 2-D position. Every point on a
 circle around each station produces the same reading, and two circles
 intersect in two points (or not at all, given RSSI noise). We therefore
 estimate a *relative position on the line segment between Station A and
-Station B* and draw it on that line.
+Station B* and draw it on that line. When a third receiver that is not on
+the A-B line also detects the beacon, :func:`trilaterate` gives a 2-D
+position (weighted least squares), still limited by RSSI noise.
 """
 
 from __future__ import annotations
@@ -138,6 +140,113 @@ def project_on_segment(rel: float, ax: float, ay: float, bx: float, by: float) -
 
 
 # --------------------------------------------------------------------------
+# 2-D localization (three or more receivers)
+# --------------------------------------------------------------------------
+@dataclass(frozen=True)
+class Anchor:
+    """One receiver for 2-D localization, all in meters."""
+
+    x: float
+    y: float
+    distance: float  # estimated distance to the transmitter
+    sigma: float  # 1-sigma uncertainty of that distance
+
+
+@dataclass(frozen=True)
+class Position2D:
+    x: float
+    y: float
+    sigma: float  # isotropic 1-sigma radius in meters
+    residual_rms: float  # how well the distance circles agree (meters)
+
+
+def anchors_span_2d(points: list[tuple[float, float]], min_offset: float = 0.3) -> bool:
+    """True when the points are not (nearly) collinear.
+
+    Uses the largest perpendicular offset of any point from the line through
+    the two points that are farthest apart.
+    """
+    if len(points) < 3:
+        return False
+    best, pa, pb = -1.0, points[0], points[1]
+    for i, p in enumerate(points):
+        for q in points[i + 1 :]:
+            d = math.hypot(q[0] - p[0], q[1] - p[1])
+            if d > best:
+                best, pa, pb = d, p, q
+    if best < 1e-9:
+        return False
+    ux, uy = (pb[0] - pa[0]) / best, (pb[1] - pa[1]) / best
+    offset = max(abs((p[0] - pa[0]) * uy - (p[1] - pa[1]) * ux) for p in points)
+    return offset >= min_offset
+
+
+def weighted_centroid(anchors: list[Anchor]) -> tuple[float, float]:
+    """Centroid of the receivers weighted by 1/d^2 (closer receiver pulls harder)."""
+    ws = [1.0 / max(a.distance, MIN_DISTANCE_M) ** 2 for a in anchors]
+    total = sum(ws)
+    return sum(w * a.x for w, a in zip(ws, anchors)) / total, sum(w * a.y for w, a in zip(ws, anchors)) / total
+
+
+def trilaterate(anchors: list[Anchor], max_iter: int = 30) -> Position2D | None:
+    """Weighted least-squares trilateration (Gauss-Newton).
+
+    Minimises sum_i ((|p - s_i| - d_i) / sigma_i)^2, starting from the
+    weighted centroid. The 1-sigma radius comes from the covariance
+    (J^T W J)^-1, inflated when the circles disagree more than their
+    sigmas explain. Returns None when the geometry cannot fix a 2-D point
+    (fewer than three receivers, or receivers on one line).
+    """
+    if len(anchors) < 3 or not anchors_span_2d([(a.x, a.y) for a in anchors]):
+        return None
+    x, y = weighted_centroid(anchors)
+    weights = [1.0 / max(a.sigma, 0.05) ** 2 for a in anchors]
+
+    def normal_equations(px: float, py: float):
+        h11 = h12 = h22 = g1 = g2 = chi2 = 0.0
+        for a, w in zip(anchors, weights):
+            dx, dy = px - a.x, py - a.y
+            rng = max(math.hypot(dx, dy), 1e-6)
+            jx, jy = dx / rng, dy / rng
+            r = rng - a.distance
+            h11 += w * jx * jx
+            h12 += w * jx * jy
+            h22 += w * jy * jy
+            g1 += w * jx * r
+            g2 += w * jy * r
+            chi2 += w * r * r
+        return h11, h12, h22, g1, g2, chi2
+
+    for _ in range(max_iter):
+        h11, h12, h22, g1, g2, _chi2 = normal_equations(x, y)
+        lam = 1e-3 * (h11 + h22)  # light damping keeps steps sane near a receiver
+        a11, a22 = h11 + lam, h22 + lam
+        det = a11 * a22 - h12 * h12
+        if det <= 1e-12:
+            break
+        sx = -(a22 * g1 - h12 * g2) / det
+        sy = -(-h12 * g1 + a11 * g2) / det
+        step = math.hypot(sx, sy)
+        if step > 2.0:  # trust region: never jump more than 2 m per iteration
+            sx, sy = sx * 2.0 / step, sy * 2.0 / step
+        x, y = x + sx, y + sy
+        if step < 1e-4:
+            break
+
+    h11, h12, h22, _g1, _g2, chi2 = normal_equations(x, y)
+    det = h11 * h22 - h12 * h12
+    if det <= 1e-12 or not (math.isfinite(x) and math.isfinite(y)):
+        return None
+    cxx, cyy = h22 / det, h11 / det
+    sigma = math.sqrt(max((cxx + cyy) / 2.0, 0.0))
+    dof = len(anchors) - 2
+    if dof > 0:
+        sigma *= math.sqrt(max(1.0, chi2 / dof))
+    rms = math.sqrt(sum((math.hypot(x - a.x, y - a.y) - a.distance) ** 2 for a in anchors) / len(anchors))
+    return Position2D(x, y, sigma, rms)
+
+
+# --------------------------------------------------------------------------
 # Zone classification with hysteresis
 # --------------------------------------------------------------------------
 class Zone(str, Enum):
@@ -146,7 +255,12 @@ class Zone(str, Enum):
     OVERLAP = "overlap"  # similar signal strength: uncertain / overlapping coverage
     COVERAGE_A = "coverage_a"  # only Station A currently receives the beacon
     COVERAGE_B = "coverage_b"
+    NEAR_C = "near_c"  # third receiver (2-D layout)
+    COVERAGE_C = "coverage_c"
     UNKNOWN = "unknown"
+
+
+COVERAGE_ZONES = (Zone.COVERAGE_A, Zone.COVERAGE_B, Zone.COVERAGE_C)
 
 
 @dataclass
@@ -182,6 +296,10 @@ class ZoneClassifier:
     def update(self, diff_db: float) -> Zone:
         return self._propose(self.candidate_for(diff_db))
 
+    def propose(self, zone: Zone) -> Zone:
+        """Propose a zone decided elsewhere (2-D estimate), with the same confirmation rule."""
+        return self._propose(zone)
+
     def force(self, zone: Zone) -> Zone:
         """Single-station coverage / unknown states need no hysteresis."""
         self.zone = zone
@@ -193,7 +311,7 @@ class ZoneClassifier:
             self._candidate, self._streak = None, 0
             return self.zone
         # Coming from a non-comparative state: adopt immediately.
-        if self.zone in (Zone.UNKNOWN, Zone.COVERAGE_A, Zone.COVERAGE_B):
+        if self.zone == Zone.UNKNOWN or self.zone in COVERAGE_ZONES:
             return self.force(cand)
         if cand == self._candidate:
             self._streak += 1
@@ -261,5 +379,5 @@ def assess_quality(
         reasons.append("Path-loss parameters are uncalibrated defaults")
     level = max(1, min(3, level))
     if not reasons:
-        reasons.append("Both receivers fresh and stable")
+        reasons.append("All receivers fresh and stable" if fresh_count > 2 else "Both receivers fresh and stable")
     return _ORDER[level], reasons

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import {
+  Bluetooth,
   Cable,
   CircleCheck,
   Info,
@@ -20,9 +21,9 @@ import { useI18n } from "../i18n";
 import { useLive } from "../hooks/useLive";
 import { useFetch } from "../hooks/useData";
 import { api } from "../services/api";
-import { formatDateTime, formatDuration } from "../services/format";
-import type { CalibrationStatus, PortInfo, Station } from "../types";
-import { Badge, Button, Card, Empty, Field, Input, Notice, PageHeader, Select, StatusDot, Tabs, cx, type Tone } from "../components/ui";
+import { dbm, formatDateTime, formatDuration } from "../services/format";
+import type { CalibrationStatus, PortInfo, RuntimeSettings, Station } from "../types";
+import { Badge, Button, Card, Empty, Field, Input, KV, Notice, PageHeader, Select, StatusDot, Tabs, Toggle, cx, type Tone } from "../components/ui";
 import { useToast } from "../components/Toast";
 import { stationColor } from "../components/map/LiveMap";
 
@@ -239,6 +240,7 @@ function PortsPanel() {
       </Card>
 
       <div className="flex flex-col gap-4">
+        <LaptopScannerCard />
         <Card title="How to connect" icon={Info}>
           <ol className="list-decimal ps-4 space-y-1.5 text-[12.5px] text-muted leading-snug">
             <li>Plug both receiver ESP32 boards into this laptop with data USB cables.</li>
@@ -262,6 +264,65 @@ function PortsPanel() {
         </Card>
       </div>
     </div>
+  );
+}
+
+// ------------------------------------------------- laptop Bluetooth receiver
+function LaptopScannerCard() {
+  const { t } = useI18n();
+  const toast = useToast();
+  const { mode, state } = useLive();
+  const { data, reload } = useFetch<{ settings: RuntimeSettings }>("/api/settings");
+  const [busy, setBusy] = useState(false);
+  const enabled = !!data?.settings.laptop_scanner_enabled;
+  const sc = state?.receivers.laptop_scanner ?? null;
+  const tone: Tone = !sc?.running ? "neutral" : sc.state === "online" ? "ok" : sc.state === "error" ? "danger" : "warn";
+
+  const toggle = async (v: boolean) => {
+    setBusy(true);
+    try {
+      await api.put("/api/settings", { laptop_scanner_enabled: v });
+      reload();
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Card title={t("laptop.title")} icon={Bluetooth}>
+      <p className="text-[12.5px] text-muted leading-snug mb-3">{t("laptop.hint")}</p>
+      <Toggle checked={enabled} onChange={toggle} disabled={busy || mode !== "hardware" || !data} label={t("laptop.enable")} />
+      {mode !== "hardware" ? (
+        <div className="mt-3">
+          <Notice tone="info" icon={Info}>
+            {t("laptop.hardwareOnly")}
+          </Notice>
+        </div>
+      ) : (
+        sc?.running && (
+          <div className="mt-3">
+            <div className="flex items-center gap-2 text-[12.5px] mb-1.5">
+              <StatusDot tone={tone} pulse={sc.state === "online"} />
+              <span className="font-medium">{sc.message}</span>
+            </div>
+            <KV label={t("laptop.lastRssi")}>{dbm(sc.last_rssi)}</KV>
+            <KV label={t("laptop.detections")}>
+              <span className="tabular">
+                {sc.detections} / {sc.windows} {t("laptop.windows").toLowerCase()}
+              </span>
+            </KV>
+            {sc.last_address && (
+              <KV label="MAC" mono>
+                {sc.last_address.toLowerCase()}
+              </KV>
+            )}
+          </div>
+        )
+      )}
+      <p className="text-[11.5px] text-faint leading-snug mt-3">{t("laptop.placeHint")}</p>
+    </Card>
   );
 }
 

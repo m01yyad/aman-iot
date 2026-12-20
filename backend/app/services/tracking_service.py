@@ -31,6 +31,7 @@ from ..database import Database
 from ..models import DetectionEvent
 from ..websocket.manager import Broadcaster
 from .alert_manager import AlertManager, zone_text
+from .ble_scanner import LAPTOP_STATION_ID, LaptopBleScanner
 from .calibration import CalibrationService
 from .evaluation import EvaluationService
 from .observations import DataMode, Observation, StationDataSource
@@ -63,6 +64,7 @@ def tracking_config(s: RuntimeSettings) -> TrackingConfig:
         zone_hysteresis_db=s.zone_hysteresis_db,
         zone_confirm_count=s.zone_confirm_count,
         trail_length=s.trail_length,
+        enable_2d=s.enable_2d,
     )
 
 
@@ -139,6 +141,9 @@ class TrackingService:
             target_mac=s.target_mac,
         )
         self.simulation = SimulationDataSource(self._sim_geometry)
+        self.ble = LaptopBleScanner(window_s=s.laptop_scan_window_s, child_name=s.child_ble_name, target_mac=s.target_mac)
+        # Third receiver position for 2-D localization (off the A-B line; drag it on the map to match reality).
+        ensure_station(db, LAPTOP_STATION_ID, default_x=600.0, default_y=205.0)
         self.engine = self._new_engine()
         self.alerts = AlertManager(db, s.alert_cooldown_s)
         self.calibration = CalibrationService()
@@ -181,11 +186,13 @@ class TrackingService:
         self._refresh_event = asyncio.Event()
         self._process_lock = asyncio.Lock()
         self.serial.on_change = self._request_refresh_threadsafe
+        self.ble.on_change = self._request_refresh_threadsafe
         if self.settings.auto_connect_saved_ports and self.settings.selected_ports:
             self.serial.set_pending_selection(self.saved_selection())
         self.alerts.set_mode(self.mode.value)
         self._load_recent_activity()
         self._start_source()
+        self.sync_laptop_scanner()
         self._tasks = [
             asyncio.create_task(self._consume(), name="aman-consume"),
             asyncio.create_task(self._ticker(), name="aman-ticker"),
@@ -204,12 +211,21 @@ class TrackingService:
                 pass
         self._tasks.clear()
         await asyncio.to_thread(self.source.stop)  # releases serial ports
+        await asyncio.to_thread(self.ble.stop)
         self.writer.flush()
         log.info("Tracking service stopped; serial ports released")
 
     def _start_source(self) -> None:
         self.source = self.serial if self.mode == DataMode.HARDWARE else self.simulation
         self.source.start(self)
+
+    def sync_laptop_scanner(self) -> None:
+        """Run the laptop Bluetooth receiver only in hardware mode and only when enabled."""
+        want = self.mode == DataMode.HARDWARE and self.settings.laptop_scanner_enabled
+        if want and not self.ble.running:
+            self.ble.start(self)
+        elif not want and self.ble.running:
+            self.ble.stop()
 
     def _request_refresh_threadsafe(self) -> None:
         loop, ev = self._loop, self._refresh_event
@@ -278,7 +294,12 @@ class TrackingService:
 
     # ---------------------------------------------------------- handling
     def refresh_links(self) -> None:
-        self.engine.update_links(self.source.link_statuses(), self.source.has_receivers)
+        links = dict(self.source.link_statuses())
+        has_receivers = self.source.has_receivers
+        if self.mode == DataMode.HARDWARE and self.ble.running:
+            links.update(self.ble.link_statuses())
+            has_receivers = True
+        self.engine.update_links(links, has_receivers)
 
     def snapshot(self, now: float | None = None) -> dict[str, Any]:
         self.refresh_links()
@@ -380,8 +401,9 @@ class TrackingService:
             "server_time": self.clock(),
             "tracking": snap,
             "receivers": {
-                "has_receivers": self.source.has_receivers,
+                "has_receivers": self.source.has_receivers or (self.mode == DataMode.HARDWARE and self.ble.running),
                 "ports": self.serial.diagnostics() if self.mode == DataMode.HARDWARE else [],
+                "laptop_scanner": self.ble.status() if self.mode == DataMode.HARDWARE else None,
             },
             "active_reports": [asdict(r) for r in self.alerts.active_reports],
             "calibration": self.calibration_status(),
@@ -402,6 +424,7 @@ class TrackingService:
             return
         old = self.mode
         await asyncio.to_thread(self.source.stop)
+        await asyncio.to_thread(self.ble.stop)
         if self._queue is not None:
             while not self._queue.empty():
                 self._queue.get_nowait()
@@ -418,6 +441,7 @@ class TrackingService:
         if mode == DataMode.HARDWARE:
             self.serial.set_pending_selection(self.saved_selection())
         self._start_source()
+        self.sync_laptop_scanner()
         await self.log_event("mode_changed", f"Switched from {old.value} mode to {mode.value} mode", "info")
         await self.broadcast_state(force=True)
 
@@ -436,6 +460,11 @@ class TrackingService:
         self.serial.identify_on_connect = new.identify_on_connect
         self.serial.silence_timeout_s = new.station_silence_timeout_s
         self.serial.target_mac = new.target_mac
+        self.ble.target_mac = new.target_mac
+        self.ble.child_name = new.child_ble_name
+        self.ble.window_s = new.laptop_scan_window_s
+        if new.laptop_scanner_enabled != old.laptop_scanner_enabled:
+            self.sync_laptop_scanner()
         if new.baud_rate != old.baud_rate:
             self.serial.baud = new.baud_rate
             for sel in self.serial.selections():

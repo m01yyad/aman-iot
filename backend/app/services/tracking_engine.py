@@ -15,6 +15,8 @@ from enum import Enum
 from typing import Any
 
 from .localization import (
+    Anchor,
+    Position2D,
     Quality,
     RssiFilter,
     Zone,
@@ -26,6 +28,8 @@ from .localization import (
     relative_position,
     relative_position_sigma,
     std_dev,
+    trilaterate,
+    anchors_span_2d,
 )
 from .observations import LinkState, LinkStatus, Observation, ObservationKind
 
@@ -34,8 +38,8 @@ class TrackingStatus(str, Enum):
     NO_RECEIVERS = "no_receivers"  # monitoring not started (no ports selected)
     SYSTEM_FAULT = "system_fault"  # receivers configured but none operational
     SEARCHING = "searching"  # receivers OK, beacon never detected yet
-    TRACKING = "tracking"  # both receivers fresh -> relative position estimate
-    PARTIAL = "partial"  # only one receiver fresh -> coverage only
+    TRACKING = "tracking"  # A and B fresh -> position estimate (2-D when a third receiver is fresh too)
+    PARTIAL = "partial"  # A and B not both fresh, some receiver fresh -> coverage only
     STALE = "stale"  # last detection 5-10 s ago
     SIGNAL_LOST = "signal_lost"  # receivers OK, no detection for > lost timeout
 
@@ -56,6 +60,8 @@ class TrackingConfig:
     trail_length: int = 40
     stability_window: int = 8
     min_rssi_sigma_db: float = 2.0
+    enable_2d: bool = True  # use a third receiver (if fresh) for a 2-D position
+    near_ratio: float = 0.6  # 2-D zone: "near X" when dist(X) <= ratio * dist(next nearest)
 
 
 @dataclass
@@ -170,6 +176,109 @@ class TrackingEngine:
         ids = list(self.stations)
         return (ids[0], ids[1]) if len(ids) >= 2 else None
 
+    @property
+    def third(self) -> str | None:
+        """The first station outside the A-B pair (Station C in a 2-D layout)."""
+        pair = self.pair or ()
+        return next((sid for sid in self.stations if sid not in pair), None)
+
+    def zone_letter(self, station_id: str) -> str | None:
+        pair = self.pair or ()
+        if len(pair) == 2 and station_id == pair[0]:
+            return "a"
+        if len(pair) == 2 and station_id == pair[1]:
+            return "b"
+        if station_id == self.third:
+            return "c"
+        return None
+
+    def zone_stations(self) -> dict[str, str]:
+        out: dict[str, str] = {}
+        for sid in self.stations:
+            letter = self.zone_letter(sid)
+            if letter:
+                out[letter] = sid
+        return out
+
+    def _coverage_zone(self, station_id: str) -> Zone:
+        return {"a": Zone.COVERAGE_A, "b": Zone.COVERAGE_B, "c": Zone.COVERAGE_C}.get(self.zone_letter(station_id) or "", Zone.UNKNOWN)
+
+    def _near_zone(self, station_id: str) -> Zone:
+        return {"a": Zone.NEAR_A, "b": Zone.NEAR_B, "c": Zone.NEAR_C}.get(self.zone_letter(station_id) or "", Zone.OVERLAP)
+
+    @property
+    def meters_per_unit(self) -> float:
+        """Map scale, from the A-B map span and the physical A-B distance."""
+        pair = self.pair
+        if not pair:
+            return 0.01
+        a, b = self.stations[pair[0]], self.stations[pair[1]]
+        span = math.hypot(b.map_x - a.map_x, b.map_y - a.map_y)
+        return self.physical_distance_m / span if span > 1e-6 else 0.01
+
+    def in_use(self, station_id: str) -> bool:
+        """A-B are always part of the system; extra stations only while they have a live link."""
+        if station_id in (self.pair or ()):
+            return True
+        link = self.links.get(station_id)
+        return bool(link and link.state != LinkState.OFFLINE)
+
+    def fresh_stations(self, now: float) -> list[str]:
+        return [s for s in self.stations if self.is_operational(s) and self.is_fresh(s, now)]
+
+    def can_locate_2d(self) -> bool:
+        mpu = self.meters_per_unit
+        pts = [(st.map_x * mpu, st.map_y * mpu) for sid, st in self.stations.items() if self.in_use(sid)]
+        return self.config.enable_2d and anchors_span_2d(pts)
+
+    def _distance(self, station_id: str) -> float | None:
+        st, t = self.stations.get(station_id), self.tracks.get(station_id)
+        if not st or not t or t.smoothed is None:
+            return None
+        return estimate_distance(t.smoothed, st.rssi_at_1m, st.path_loss_exponent)
+
+    def _best_fresh(self, fresh_ids: list[str]) -> str | None:
+        """The fresh station that is estimated to be closest to the transmitter."""
+        ranked = [(d, sid) for sid in fresh_ids if (d := self._distance(sid)) is not None]
+        return min(ranked)[1] if ranked else (fresh_ids[0] if fresh_ids else None)
+
+    def _position_2d(self, fresh_ids: list[str]) -> Position2D | None:
+        """Trilaterate from all fresh receivers, in meters, clamped near the receivers."""
+        mpu = self.meters_per_unit
+        anchors = []
+        for sid in fresh_ids:
+            st, t = self.stations[sid], self.tracks[sid]
+            d = self._distance(sid)
+            if d is None:
+                continue
+            sig = max(distance_sigma(d, self._sigma(t), st.path_loss_exponent), 0.15)
+            anchors.append(Anchor(st.map_x * mpu, st.map_y * mpu, d, sig))
+        pos = trilaterate(anchors)
+        if pos is None:
+            return None
+        xs, ys = [a.x for a in anchors], [a.y for a in anchors]
+        margin = max(1.0, 0.25 * max(max(xs) - min(xs), max(ys) - min(ys)))
+        x = min(max(pos.x, min(xs) - margin), max(xs) + margin)
+        y = min(max(pos.y, min(ys) - margin), max(ys) + margin)
+        return Position2D(x, y, min(max(pos.sigma, 0.2), 5.0), pos.residual_rms)
+
+    def _zone_2d(self, x_m: float, y_m: float) -> Zone:
+        """Near the closest receiver when clearly closer to it than to the next one."""
+        mpu = self.meters_per_unit
+        ranked = sorted(
+            (math.hypot(st.map_x * mpu - x_m, st.map_y * mpu - y_m), sid)
+            for sid, st in self.stations.items()
+            if self.in_use(sid)
+        )
+        if len(ranked) < 2:
+            return Zone.OVERLAP
+        (d1, nearest), (d2, _) = ranked[0], ranked[1]
+        current = self.classifier.zone
+        ratio = self.config.near_ratio
+        if current == self._near_zone(nearest) and current != Zone.OVERLAP:
+            ratio += 0.1  # hysteresis: stay near X a little longer
+        return self._near_zone(nearest) if d1 <= ratio * d2 else Zone.OVERLAP
+
     def is_operational(self, station_id: str) -> bool:
         link = self.links.get(station_id)
         return bool(link and link.operational)
@@ -227,8 +336,8 @@ class TrackingEngine:
         if not pair:
             return
         a_id, b_id = pair
-        fresh = [s for s in pair if self.is_fresh(s, now) and self.is_operational(s)]
-        if len(fresh) == 2:
+        fresh_all = self.fresh_stations(now)
+        if a_id in fresh_all and b_id in fresh_all:
             ta, tb = self.tracks[a_id], self.tracks[b_id]
             sa, sb = self.stations[a_id], self.stations[b_id]
             assert ta.smoothed is not None and tb.smoothed is not None
@@ -239,21 +348,37 @@ class TrackingEngine:
             sig_b = distance_sigma(d_b, self._sigma(tb), sb.path_loss_exponent)
             sigma_rel = min(max(relative_position_sigma(d_a, d_b, sig_a, sig_b), 0.02), 0.5)
             diff = ta.smoothed - tb.smoothed
-            zone = self.classifier.update(diff)
-            self.estimate = {
+            est: dict[str, Any] = {
                 "t": now,
                 "rel": rel,
                 "sigma_rel": sigma_rel,
                 "distance_a_m": d_a,
                 "distance_b_m": d_b,
                 "rssi_diff_db": diff,
-                "zone": zone.value,
+                "method": "line",
             }
-            self.last_known = dict(self.estimate)
+            pos = self._position_2d(fresh_all) if self.config.enable_2d and len(fresh_all) >= 3 else None
+            if pos is not None:
+                mpu = self.meters_per_unit
+                zone = self.classifier.propose(self._zone_2d(pos.x, pos.y))
+                est.update(
+                    method="2d",
+                    x=pos.x / mpu,
+                    y=pos.y / mpu,
+                    sigma_xy_m=pos.sigma,
+                    residual_m=pos.residual_rms,
+                    stations_used=list(fresh_all),
+                )
+            else:
+                zone = self.classifier.update(diff)
+            est["zone"] = zone.value
+            self.estimate = est
+            self.last_known = dict(est)
             self.last_zone = {"t": now, "zone": zone.value}
-            self.trail.append({"t": now, "rel": rel})
-        elif len(fresh) == 1:
-            zone = Zone.COVERAGE_A if fresh[0] == a_id else Zone.COVERAGE_B
+            self.trail.append({"t": now, "rel": rel, "x": est.get("x"), "y": est.get("y")})
+        elif fresh_all:
+            best = self._best_fresh(fresh_all)
+            zone = self._coverage_zone(best) if best else Zone.UNKNOWN
             self.classifier.force(zone)
             self.estimate = None
             self.last_zone = {"t": now, "zone": zone.value}
@@ -268,9 +393,9 @@ class TrackingEngine:
         fresh = [s for s in pair if self.is_operational(s) and self.is_fresh(s, now)]
         if len(fresh) >= 2:
             return TrackingStatus.TRACKING
-        if len(fresh) == 1:
+        if self.fresh_stations(now):
             return TrackingStatus.PARTIAL
-        for s in pair:
+        for s in self.stations:
             t = self.tracks.get(s)
             if self.is_operational(s) and t and t.last_detection_ts is not None and now - t.last_detection_ts <= self.config.lost_timeout_s:
                 return TrackingStatus.STALE
@@ -297,14 +422,27 @@ class TrackingEngine:
     def _estimate_view(self, est: dict[str, Any] | None) -> dict[str, Any] | None:
         if not est:
             return None
-        pt = self._point(est["rel"])
         D = self.physical_distance_m
         sigma_rel = est.get("sigma_rel")
+        is_2d = est.get("method") == "2d" and est.get("x") is not None
+        pt = (est["x"], est["y"]) if is_2d else self._point(est["rel"])
+        mpu = self.meters_per_unit
+        sigma_xy = est.get("sigma_xy_m") if is_2d else None
+        dist_a_2d = None
+        if is_2d and self.pair:
+            a = self.stations[self.pair[0]]
+            dist_a_2d = math.hypot(est["x"] - a.map_x, est["y"] - a.map_y) * mpu
         return {
             "t": est["t"],
             "rel": round(est["rel"], 4),
             "x": _r(pt[0]) if pt else None,
             "y": _r(pt[1]) if pt else None,
+            "method": "2d" if is_2d else "line",
+            "sigma_xy_m": _r(sigma_xy),
+            "sigma_xy_units": _r(sigma_xy / mpu) if sigma_xy is not None else None,
+            "distance_from_a_2d_m": _r(dist_a_2d),
+            "residual_m": _r(est.get("residual_m")) if is_2d else None,
+            "stations_used": est.get("stations_used") if is_2d else None,
             "distance_from_a_m": round(est["rel"] * D, 2),
             "sigma_rel": _r(sigma_rel, 4),
             "sigma_along_m": _r(sigma_rel * D) if sigma_rel is not None else None,
@@ -318,27 +456,40 @@ class TrackingEngine:
     def snapshot(self, now: float) -> dict[str, Any]:
         status = self.status(now)
         pair = self.pair
-        operational_count = sum(1 for s in self.stations if self.is_operational(s))
-        fresh_ids = [s for s in (pair or ()) if self.is_operational(s) and self.is_fresh(s, now)]
+        in_use = [s for s in self.stations if self.in_use(s)]
+        operational_count = sum(1 for s in in_use if self.is_operational(s))
+        fresh_all = self.fresh_stations(now)
+        estimate = self.estimate if status == TrackingStatus.TRACKING else None
+        is_2d = bool(estimate and estimate.get("method") == "2d")
+        if status == TrackingStatus.TRACKING and pair:
+            # 2-D uses every fresh receiver; the A-B line uses only the pair.
+            fresh_ids = list(estimate["stations_used"]) if is_2d and estimate else [s for s in pair if s in fresh_all]
+        else:
+            fresh_ids = fresh_all
+        best = self._best_fresh(fresh_all) if status == TrackingStatus.PARTIAL else None
 
         if status == TrackingStatus.TRACKING:
             zone = self.classifier.zone
-        elif status == TrackingStatus.PARTIAL and pair:
-            zone = Zone.COVERAGE_A if fresh_ids[0] == pair[0] else Zone.COVERAGE_B
+        elif status == TrackingStatus.PARTIAL and best:
+            zone = self._coverage_zone(best)
         else:
             zone = Zone.UNKNOWN
 
         nearest, nearest_certain = None, False
+        near_station = {v: k for k, v in ((sid, self._near_zone(sid)) for sid in self.stations) if v != Zone.OVERLAP}
         if pair and status == TrackingStatus.TRACKING:
             ta, tb = self.tracks[pair[0]], self.tracks[pair[1]]
-            if zone == Zone.NEAR_A:
-                nearest, nearest_certain = pair[0], True
-            elif zone == Zone.NEAR_B:
-                nearest, nearest_certain = pair[1], True
+            if zone in near_station:
+                nearest, nearest_certain = near_station[zone], True
+            elif is_2d and estimate:
+                nearest = min(
+                    estimate["stations_used"],
+                    key=lambda sid: math.hypot(self.stations[sid].map_x - estimate["x"], self.stations[sid].map_y - estimate["y"]),
+                )
             elif ta.smoothed is not None and tb.smoothed is not None:
                 nearest = pair[0] if ta.smoothed >= tb.smoothed else pair[1]
-        elif status == TrackingStatus.PARTIAL and fresh_ids:
-            nearest, nearest_certain = fresh_ids[0], True
+        elif status == TrackingStatus.PARTIAL and best:
+            nearest, nearest_certain = best, True
 
         stations_view = []
         for sid, st in self.stations.items():
@@ -372,6 +523,8 @@ class TrackingEngine:
                     "calibrated": st.calibrated,
                     "coverage_radius_m": st.coverage_radius_m,
                     "is_pair_member": bool(pair and sid in pair),
+                    "in_use": self.in_use(sid),
+                    "zone_letter": self.zone_letter(sid),
                 }
             )
 
@@ -379,7 +532,7 @@ class TrackingEngine:
             ages = [now - self.tracks[s].last_detection_ts for s in fresh_ids]  # type: ignore[operator]
             stds = [std_dev(list(self.tracks[s].recent_raw)) for s in fresh_ids]
             counts = [len(self.tracks[s].recent_raw) for s in fresh_ids]
-            calibrated = all(self.stations[s].calibrated for s in pair)
+            calibrated = all(self.stations[s].calibrated for s in set(pair) | set(fresh_ids))
             quality, reasons = assess_quality(
                 fresh_count=len(fresh_ids),
                 operational_count=operational_count,
@@ -392,16 +545,18 @@ class TrackingEngine:
         else:
             quality, reasons = Quality.UNAVAILABLE, [self._unavailable_reason(status)]
 
+        if status == TrackingStatus.TRACKING and not is_2d and len(fresh_all) < 3 and self.can_locate_2d():
+            reasons = [*reasons, "Third receiver not fresh: position limited to the A-B line"]
+
         last_seen = max((t.last_detection_ts for t in self.tracks.values() if t.last_detection_ts), default=None)
-        estimate = self.estimate if status == TrackingStatus.TRACKING else None
         coverage = None
-        if status == TrackingStatus.PARTIAL and fresh_ids:
-            sv = next(s for s in stations_view if s["station_id"] == fresh_ids[0])
-            coverage = {"station_id": fresh_ids[0], "distance_m": sv["distance_m"]}
+        if status == TrackingStatus.PARTIAL and best:
+            sv = next(s for s in stations_view if s["station_id"] == best)
+            coverage = {"station_id": best, "distance_m": sv["distance_m"]}
 
         trail = []
         for p in self.trail:
-            pt = self._point(p["rel"])
+            pt = (p["x"], p["y"]) if p.get("x") is not None else self._point(p["rel"])
             if pt:
                 trail.append({"t": p["t"], "rel": round(p["rel"], 4), "x": round(pt[0], 1), "y": round(pt[1], 1)})
 
@@ -423,10 +578,13 @@ class TrackingEngine:
             "seconds_since_seen": _r(now - last_seen, 1) if last_seen else None,
             "trail": trail,
             "pair": list(pair) if pair else [],
+            "zone_stations": self.zone_stations(),
+            "localization": ("2d" if is_2d else "line") if estimate else None,
+            "can_locate_2d": self.can_locate_2d(),
             "physical_distance_m": self.physical_distance_m,
             "operational_receivers": operational_count,
-            "total_receivers": len(self.stations),
-            "degraded": self.has_receivers and 0 < operational_count < len(self.stations),
+            "total_receivers": len(in_use),
+            "degraded": self.has_receivers and 0 < operational_count < len(in_use),
             "stations": stations_view,
             "fresh_timeout_s": self.config.fresh_timeout_s,
             "lost_timeout_s": self.config.lost_timeout_s,
