@@ -53,6 +53,17 @@ The base URL is `http://127.0.0.1:8000`. All endpoints return JSON. Errors use t
 | POST | `/api/reports/{id}/close` | Close without recovery |
 | POST | `/api/reports/alerts/{id}/ack` | Acknowledge an alert |
 
+## Face recognition (camera MVP)
+
+Recognition runs in the browser. The backend stores only a 128-number descriptor per child and logs sightings.
+
+| Method | Path | Description |
+| --- | --- | --- |
+| GET | `/api/faces` | Registered descriptors with child id, code and display name (used for matching in the browser) |
+| PUT | `/api/children/{id}/face` | `{"descriptor": [128 numbers], "samples", "consent": true}`. Rejected with 400 without consent |
+| DELETE | `/api/children/{id}/face` | Delete the face data. Deleting the child also deletes it |
+| POST | `/api/camera/sightings` | `{"child_id", "camera": "A"\|"B"\|"C", "distance"}`. Logs a `camera_sighting` activity event ("X seen on Camera A") |
+
 ## History and settings
 
 | Method | Path | Description |

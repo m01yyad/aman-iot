@@ -4,7 +4,7 @@
 
 Run `dev.bat test`, or `cd backend && python -m pytest` followed by `cd frontend && npm run typecheck`.
 
-**102 backend tests.** All of them run **without hardware.** Serial ports are replaced by an in-memory `FakeSerial`, and one test replays a **real capture** from the Station A board (`tests/fixtures/station_a_boot_capture.log`).
+**106 backend tests.** All of them run **without hardware.** Serial ports are replaced by an in-memory `FakeSerial`, and one test replays a **real capture** from the Station A board (`tests/fixtures/station_a_boot_capture.log`).
 
 | File | Tests | Covers |
 | --- | --- | --- |
@@ -13,6 +13,7 @@ Run `dev.bat test`, or `cd backend && python -m pytest` followed by `cd frontend
 | `test_localization.py` | 15 | EMA formula, noise smoothing, outlier hold/confirm, median, path-loss distance, relative position direction, division-by-zero guard, projection, zone thresholds, repeated evidence, hysteresis, quality levels |
 | `test_tracking_engine.py` | 12 | Estimate toward the stronger station, central estimate for similar signals, single station gives coverage only, missing reading ≠ zero, stale → lost with last known position kept, searching, disconnected station excluded, all receivers offline gives system fault (not "missing child"), no receivers, trail contains only real estimates, event transitions |
 | `test_localization_2d.py` | 14 | Trilateration from exact distances, inconsistent circles stay bounded with a larger σ, collinear or too few receivers give no 2-D fix, 3-receiver 2-D estimate off the A–B line, *near Station C* zone, fallback to the line when C is stale, only C fresh gives C coverage, an offline C is not counted, 2-D can be disabled, laptop scanner child matching, one median detection per scan window, scanner thread and link state, Bluetooth-off error |
+| `test_faces.py` | 4 | Face registration needs consent and a 128-number descriptor, list/replace/delete, sighting logs a `camera_sighting` activity event, deleting a child deletes its face data |
 | `test_api_integration.py` | 15 | Seed data, hardware mode by default, **serial → parser → engine → API end-to-end**, missing port error, duplicate port selection rejected, WebSocket initial state and live updates, **simulation and hardware data never mix**, simulation controls, missing-report alert only once + manual-only recovery, calibration workflow, settings validation, map and station persistence, children CRUD constraints, clearing history requires confirmation, evaluation with simulated ground truth |
 
 Simulated tests and hardware tests are kept apart. Everything above is a software test. The end-to-end API test uses `FakeSerial` to feed byte streams in the real firmware format; this is **not** a hardware test.

@@ -16,6 +16,7 @@ import {
   ZoomOut,
 } from "lucide-react";
 import { FloorPlan, MAP_H, MAP_W } from "./FloorPlan";
+import { CameraMarkers } from "./CameraMarkers";
 import { useI18n } from "../../i18n";
 import { useLive } from "../../hooks/useLive";
 import { usePrefs, type MapLayers } from "../../hooks/usePrefs";
@@ -573,6 +574,9 @@ export function LiveMap({
               )}
             </g>
           )}
+
+          {/* Cameras A/B/C (face recognition MVP, all use the laptop webcam) */}
+          <CameraMarkers showLabel={layers.labels} disabled={editing} />
 
           {/* Stations */}
           {shownStations.map((s) => (

@@ -210,6 +210,7 @@ export interface ActivityEvent {
   zone: Zone | null;
   rssi: number | null;
   message: string;
+  details?: Record<string, unknown> | null;
 }
 
 export interface AlertEvent {
@@ -277,6 +278,7 @@ export interface Child {
   ble_device_id: number | null;
   device_name: string | null;
   active_report_id: number | null;
+  has_face?: boolean;
   created_at: number;
   updated_at: number;
 }

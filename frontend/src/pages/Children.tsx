@@ -1,11 +1,12 @@
 import { useState } from "react";
-import { Baby, Pencil, Plus, ShieldAlert, ShieldCheck, Tag, Trash2 } from "lucide-react";
+import { Baby, Pencil, Plus, ScanFace, ShieldAlert, ShieldCheck, Tag, Trash2 } from "lucide-react";
 import { useI18n } from "../i18n";
 import { useFetch } from "../hooks/useData";
 import { api } from "../services/api";
 import type { Child, Device } from "../types";
 import { Badge, Button, Card, Empty, Field, IconButton, Input, Modal, Notice, PageHeader, Select, Table, Textarea } from "../components/ui";
 import { useToast } from "../components/Toast";
+import FaceEnroll from "../components/FaceEnroll";
 
 const emptyChild = { child_code: "", display_name: "", age: "", clothing: "", notes: "", ble_device_id: "" };
 const emptyDevice = { device_name: "", mac_address: "", service_uuid: "", description: "" };
@@ -19,6 +20,7 @@ export default function Children() {
   const [devEditing, setDevEditing] = useState<{ id: number | null; form: typeof emptyDevice } | null>(null);
   const [reportFor, setReportFor] = useState<Child | null>(null);
   const [reportNote, setReportNote] = useState("");
+  const [faceFor, setFaceFor] = useState<Child | null>(null);
 
   const saveChild = async () => {
     if (!editing) return;
@@ -103,7 +105,7 @@ export default function Children() {
           <Empty icon={Baby} title={t("history.empty")} />
         ) : (
           <div className="p-4">
-            <Table head={[t("children.code"), t("children.name"), t("children.age"), t("children.clothing"), t("children.device"), t("common.status"), ""]}>
+            <Table head={[t("children.code"), t("children.name"), t("children.age"), t("children.clothing"), t("children.device"), t("face.column"), t("common.status"), ""]}>
               {children.data.map((c) => (
                 <tr key={c.id}>
                   <td className="font-mono text-[12px]">{c.child_code}</td>
@@ -113,6 +115,11 @@ export default function Children() {
                     {c.clothing ?? "-"}
                   </td>
                   <td>{c.device_name ? <Badge tone="gold"><Tag size={11} /> {c.device_name}</Badge> : <span className="text-faint">-</span>}</td>
+                  <td>
+                    <Button size="sm" variant={c.has_face ? "ghost" : "secondary"} icon={ScanFace} onClick={() => setFaceFor(c)}>
+                      {c.has_face ? t("face.registered") : t("face.scan")}
+                    </Button>
+                  </td>
                   <td>{c.active_report_id ? <Badge tone="danger" dot>{t("reports.active")}</Badge> : <Badge tone="neutral">-</Badge>}</td>
                   <td className="text-end whitespace-nowrap">
                     {!c.active_report_id && (
@@ -280,6 +287,7 @@ export default function Children() {
           </Field>
         </div>
       </Modal>
+      {faceFor && <FaceEnroll child={faceFor} onClose={() => setFaceFor(null)} onSaved={children.reload} />}
     </div>
   );
 }

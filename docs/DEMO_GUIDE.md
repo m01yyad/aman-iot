@@ -82,4 +82,4 @@ Simulated data is stored with `mode = simulation` and never appears in the hardw
 - **"Why not exact 2D position?"** Two receivers give one ratio, so position is only known along A–B. Real 2D needs three or more anchors and fingerprinting. See [LIMITATIONS_AND_FUTURE_WORK.md](LIMITATIONS_AND_FUTURE_WORK.md).
 - **"How accurate is it?"** Show your measured Evaluation results. If you have not run the evaluation, say so; do not quote numbers.
 - **"What if a receiver dies?"** The system shows *partial* or *system fault* states instead of falsely reporting the child as missing.
-- **"Privacy?"** Everything is local and the data is fictional. The camera is not recorded and there is no face recognition.
+- **"Privacy?"** Everything is local and the data is fictional. The camera is not recorded or uploaded. Face recognition is opt-in per child (guardian consent), runs in the browser, and stores only a numeric descriptor, never a photo.

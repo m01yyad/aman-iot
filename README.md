@@ -60,7 +60,11 @@ To try AMAN without the hardware, switch the header toggle to **Simulation**. A 
   - Accuracy runs: record ground-truth distances against estimates and get MAE, RMSE, bias, zone accuracy and RSSI standard deviation.
   - Latency trials: detection, signal loss and reconnection.
   - Everything exports to CSV.
-- **Camera page.** Optional manual webcam preview through `getUserMedia`. There is no recording, no face recognition and no upload.
+- **Camera page with simple face recognition (MVP).**
+  - Choose **Camera A, B or C**. They are three demonstration positions on the map, and all three use the laptop webcam.
+  - Faces are recognized in the browser with `face-api.js`, against the children whose face was registered (Registered Children → *Scan face*, after guardian consent).
+  - A match logs "*child* was seen on Camera A" in the activity feed and lights up that camera on the map.
+  - Only a 128-number face descriptor is stored, never a photo. There is no recording and no upload.
 - **Interface.** English and Arabic (RTL), light and dark themes. All timestamps are shown in Asia/Riyadh time.
 
 ## Repository layout
@@ -95,9 +99,9 @@ dev.bat             Developer mode (hot reload) / `dev.bat test`
 
 - **Local only.** The server binds to `127.0.0.1` by default, so it is not reachable from the network.
 - **Fictional demo data.** Children are stored by display name and code only. No national IDs or photos.
-- **No biometrics.** The camera is never recorded, analyzed or uploaded.
+- **Face data is opt-in and local.** A face is registered only after the guardian's consent box is ticked. Only a numeric descriptor is stored (no photo), and it can be deleted at any time. Video is never recorded or uploaded; matching runs in the browser on this laptop.
 - **Data you control.** Detection history is kept for a configurable retention period (30 days by default). Clearing it requires typing `CLEAR`.
 
 ## Verification status
 
-The automated tests (102 backend tests and the frontend type-check) cover the parser, serial manager, localization (1-D and 2-D), the laptop Bluetooth receiver, the tracking engine and the API in software. On real hardware, **both stations ran at the same time** and each was identified from its boot banner (COM5 = Station B, COM6 = Station A). The **laptop Bluetooth receiver** was verified on its own: it saw the real beacon in every scan window. A 2-D run with all three receivers together, localization accuracy and latency have **not** been measured yet. The procedure is in [docs/TESTING_AND_EVALUATION.md](docs/TESTING_AND_EVALUATION.md), and no experimental results are claimed here.
+The automated tests (106 backend tests and the frontend type-check) cover the parser, serial manager, localization (1-D and 2-D), the laptop Bluetooth receiver, the tracking engine, the face-data API and the API in software. On real hardware, **both stations ran at the same time** and each was identified from its boot banner (COM5 = Station B, COM6 = Station A). The **laptop Bluetooth receiver** was verified on its own: it saw the real beacon in every scan window. A 2-D run with all three receivers together, localization accuracy and latency have **not** been measured yet. The procedure is in [docs/TESTING_AND_EVALUATION.md](docs/TESTING_AND_EVALUATION.md), and no experimental results are claimed here.

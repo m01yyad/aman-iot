@@ -22,13 +22,14 @@ def child_out(ch: Child) -> dict:
         id=ch.id, child_code=ch.child_code, display_name=ch.display_name, age=ch.age, clothing=ch.clothing, notes=ch.notes,
         ble_device_id=ch.ble_device_id, created_at=ch.created_at, updated_at=ch.updated_at,
         device_name=ch.ble_device.device_name if ch.ble_device else None, active_report_id=active,
+        has_face=ch.face is not None,
     ).model_dump()
 
 
 @router.get("/children")
 def list_children(c: Container = Depends(get_container)) -> list[dict]:
     with c.db.session() as s:
-        rows = s.scalars(select(Child).options(selectinload(Child.ble_device), selectinload(Child.reports)).order_by(Child.id)).all()
+        rows = s.scalars(select(Child).options(selectinload(Child.ble_device), selectinload(Child.reports), selectinload(Child.face)).order_by(Child.id)).all()
         return [child_out(x) for x in rows]
 
 

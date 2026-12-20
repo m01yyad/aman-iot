@@ -18,6 +18,7 @@
 - **Single laptop, single operator session.** There are no user accounts or authentication, so the server is bound to localhost on purpose. Exposing it on a network would require authentication and TLS first.
 - **No tag security.** BLE advertisements can be observed and spoofed by anyone nearby. A real product would need rotating identifiers or encrypted payloads.
 - **Battery.** The transmitter's battery level is not reported.
+- **Face recognition is a demo.** Cameras A, B and C are three map positions that share one laptop webcam. The small face-api.js model is fine for a demo in good light, but it is not reliable for children in crowds (pose, masks, lighting, look-alike siblings). A match must always be confirmed by a person. It has not been evaluated for accuracy.
 - **Conceptual map.** The floor plan is an original schematic inspired by the Prophet's Mosque. It is not to scale and not an architectural plan.
 
 ### Hardware verification

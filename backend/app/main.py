@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from .config import APP_VERSION, AppConfig
 from .database import Database
 from .deps import Container
-from .routers import evaluation, hardware, history, registry, reports, settings, simulation, stations, system
+from .routers import evaluation, faces, hardware, history, registry, reports, settings, simulation, stations, system
 from .services.serial_manager import SerialFactory, open_pyserial
 from .services.settings_store import SettingsStore
 from .services.tracking_service import TrackingService
@@ -49,7 +49,7 @@ def create_app(config: AppConfig | None = None, *, serial_factory: SerialFactory
     app = FastAPI(title="AMAN | أمان - Child Localization API", version=APP_VERSION, lifespan=lifespan,
                   description="Local API for the AMAN BLE child localization prototype.")
 
-    for r in (system, hardware, stations, registry, reports, history, settings, simulation, evaluation):
+    for r in (system, hardware, stations, registry, faces, reports, history, settings, simulation, evaluation):
         app.include_router(r.router)
 
     @app.websocket("/ws")

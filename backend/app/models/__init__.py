@@ -78,6 +78,25 @@ class Child(Base):
 
     ble_device: Mapped[BleDevice | None] = relationship(back_populates="children")
     reports: Mapped[list["MissingReport"]] = relationship(back_populates="child", cascade="all, delete-orphan")
+    face: Mapped["FaceProfile | None"] = relationship(back_populates="child", cascade="all, delete-orphan", uselist=False)
+
+
+class FaceProfile(Base):
+    """Optional face descriptor for a registered child (camera MVP).
+
+    Stores only the 128-number descriptor computed in the browser, never a
+    photo. Created only after guardian consent; deleted with the child.
+    """
+
+    __tablename__ = "face_profiles"
+
+    child_id: Mapped[int] = mapped_column(ForeignKey("children.id", ondelete="CASCADE"), primary_key=True)
+    descriptor: Mapped[list] = mapped_column(JSON)
+    samples: Mapped[int] = mapped_column(Integer, default=1)
+    consent_at: Mapped[float] = mapped_column(Float)
+    created_at: Mapped[float] = mapped_column(Float)
+
+    child: Mapped[Child] = relationship(back_populates="face")
 
 
 class MissingReport(Base):

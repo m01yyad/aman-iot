@@ -87,6 +87,31 @@ class ChildOut(ChildIn):
     updated_at: float
     device_name: str | None = None
     active_report_id: int | None = None
+    has_face: bool = False
+
+
+FACE_DESCRIPTOR_LEN = 128
+
+
+class FaceIn(BaseModel):
+    descriptor: list[float] = Field(min_length=FACE_DESCRIPTOR_LEN, max_length=FACE_DESCRIPTOR_LEN)
+    samples: int = Field(1, ge=1, le=20)
+    consent: bool
+
+    @field_validator("descriptor")
+    @classmethod
+    def _finite(cls, v: list[float]) -> list[float]:
+        import math
+
+        if not all(math.isfinite(x) and abs(x) < 10 for x in v):
+            raise ValueError("descriptor values must be finite numbers")
+        return v
+
+
+class CameraSightingIn(BaseModel):
+    child_id: int
+    camera: Literal["A", "B", "C"]
+    distance: float = Field(ge=0, le=2)
 
 
 class ReportIn(BaseModel):
